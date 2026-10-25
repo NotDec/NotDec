@@ -525,6 +525,20 @@ struct ConstraintsGenerator {
   bool mergeScopeStrictFor(MergeScopePolicy Policy) const;
   bool mergeScopeActive() const;
   mutable std::size_t MergeScopeSkips = 0;
+  // ---- Single-pass function field budget (native auto-scope) -------------
+  // NOTDEC_AUTOSCOPE_THRESHOLD=N: when a same-function local-subtype merge
+  // would combine more than N distinct field labels, refuse it and mark the
+  // function; later local-subtype merges in that function are refused too.
+  // This is the single-pass analogue of the two-pass function-level scope.
+  bool AutoScopeEnabled = false;
+  std::size_t AutoScopeThreshold = 0;
+  mutable std::map<llvm::Function *, bool> AutoScopeExceeded;
+  mutable std::map<llvm::Function *, std::size_t> AutoScopeMaxFields;
+  mutable std::size_t AutoScopeTriggers = 0;
+  mutable std::size_t AutoScopeSkips = 0;
+  void addFieldLabelHashes(SimpleType Ty,
+                           std::unordered_set<std::uint64_t> &Hashes,
+                           std::size_t Limit) const;
   mutable std::size_t MergeScopeStrictGates = 0;
   mutable std::size_t MergeScopeStrictRefused = 0;
   // ---- Stack-region marking (default on) ---------------------------------
@@ -747,6 +761,17 @@ struct ConstraintsGenerator {
     // access has been seen.  "=0" restores the single-round behaviour.
     TwoRoundMerge = binarysub::env_flag("NOTDEC_TWO_ROUND_MERGE", true);
     TwoRoundMergeDiag = binarysub::env_flag("NOTDEC_TWO_ROUND_DIAG");
+    if (const char *AutoScope = std::getenv("NOTDEC_AUTOSCOPE_THRESHOLD")) {
+      char *End = nullptr;
+      const unsigned long Parsed = std::strtoul(AutoScope, &End, 10);
+      AutoScopeThreshold =
+          (End != nullptr && *End == '\0') ? Parsed : 0;
+      AutoScopeEnabled = AutoScopeThreshold > 0;
+      if (AutoScopeEnabled) {
+        llvm::errs() << "Info: single-pass autoscope budget active threshold="
+                     << AutoScopeThreshold << "\n";
+      }
+    }
     // Default on.  See frameOwnerOfValue: a stack region must not be unified
     // with an unrelated region.  "=0" restores the pre-guard behaviour.
     FrameNoNonFrameMerge =
