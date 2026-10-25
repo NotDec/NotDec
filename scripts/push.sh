@@ -25,3 +25,8 @@ popd
 pushd external/binarysub
 git push
 popd
+
+# cons_generate 每轮 rebase 后都不会快进；只在上次推送的提交仍是远程值时覆盖
+pushd binarysub-private
+git push --force-with-lease am009 cons_generate
+popd
