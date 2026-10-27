@@ -10452,6 +10452,13 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
   binarysub::BulkSimplifyOptions BulkOptions;
   BulkOptions.enableParallel = true;
   BulkOptions.diagnosticStopAfterGroups = getSimplifyStopAfterGroups();
+  if (const char *V = std::getenv("NOTDEC_SIMPLIFY_MAX_GROUP_NODES")) {
+    char *End = nullptr;
+    const unsigned long long Parsed = std::strtoull(V, &End, 10);
+    if (End != V && *End == '\0' && Parsed != 0) {
+      BulkOptions.maxGroupNodes = static_cast<std::size_t>(Parsed);
+    }
+  }
   // 静态图分析探针：canonicalize 之前 dump roots 可达的引用图，用于
   // 折叠展开爆炸的预检（SCC/路径计数/节点贡献），见 logs/20260731-03。
   if (auto DumpPath = binarysub::log_file_path("type-graph.dot")) {
