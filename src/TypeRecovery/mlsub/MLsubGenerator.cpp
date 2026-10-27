@@ -10480,7 +10480,11 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
             << " groups_total=" << BulkResult.groupsTotal;
     llvm::errs() << "[type-recovery-diagnostic-stop] " << Message.str()
                  << " lower_started=0 upper_started=0 debug_output_started=0\n";
-    throw SimplifyDiagnosticStop(Message.str());
+    if (!binarysub::env_flag("NOTDEC_SIMPLIFY_ALLOW_PARTIAL")) {
+      throw SimplifyDiagnosticStop(Message.str());
+    }
+    llvm::errs() << "[type-recovery-partial] continuing with processed "
+                    "groups only\n";
   }
   const auto &Res = BulkResult.types;
 
