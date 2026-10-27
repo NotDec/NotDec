@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cassert>
+#include <cctype>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -415,14 +416,23 @@ struct ConstraintsGenerator {
   bool FrameReverseSink = false;
   bool FrameReverseMergeBacktrace = false;
   mutable std::size_t LocalSubtypeHookChecks = 0;
-  // Two-round merge (NOTDEC_TWO_ROUND_MERGE=1).  Round one runs while the
+  // Two-round merge (NOTDEC_TWO_ROUND_MERGE).  Round one runs while the
   // cross-function subtype edges are being added (the visitor plus the
   // deferred call constraints): a merge is only accepted when both sides
   // already carry identical field evidence.  Refused pairs are remembered and
   // re-checked in round two, after every call edge and field access has been
   // seen, with the ordinary "no conflicting layouts" policy.
+  // The value is now also a budget: 0/off disables the gate, 1/on (or unset)
+  // keeps it unlimited, and N >= 2 enables it with at most N deferred pairs in
+  // this generator.  Once the budget is reached the generator takes the
+  // single-round policy for the rest of the run.  The cost of the gate is the
+  // deferred set (see logs/20261027-01), not the binary size, so this is the
+  // dynamic threshold.
   bool TwoRoundMerge = false;
   bool TwoRoundMergeDiag = false;
+  std::size_t TwoRoundDeferredBudget = 0;
+  mutable bool TwoRoundBudgetExhausted = false;
+  mutable std::size_t TwoRoundBudgetExhaustedAt = 0;
   // True only while round two re-checks the deferred pairs; the round-one
   // gate is active everywhere else.
   bool RoundTwoRecheck = false;
@@ -759,7 +769,32 @@ struct ConstraintsGenerator {
     // Default on: round one only merges nodes whose field evidence already
     // agrees, round two re-checks the rest once every call edge and field
     // access has been seen.  "=0" restores the single-round behaviour.
-    TwoRoundMerge = binarysub::env_flag("NOTDEC_TWO_ROUND_MERGE", true);
+    // A numeric value >= 2 enables the gate with a deferred-pair budget; the
+    // budget is the dynamic switch that keeps pathological IRs from deferring
+    // tens of thousands of pairs (logs/20261027-01).
+    if (const char *TwoRound = std::getenv("NOTDEC_TWO_ROUND_MERGE")) {
+      std::string Mode(TwoRound);
+      std::string Lower(Mode);
+      for (char &C : Lower) {
+        C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+      }
+      if (Lower == "0" || Lower == "off" || Lower == "false" ||
+          Lower == "no") {
+        TwoRoundMerge = false;
+      } else {
+        TwoRoundMerge = true;
+        char *End = nullptr;
+        const unsigned long Parsed = std::strtoul(TwoRound, &End, 10);
+        if (std::isdigit(static_cast<unsigned char>(TwoRound[0])) &&
+            End != TwoRound && *End == '\0' && Parsed >= 2) {
+          TwoRoundDeferredBudget = static_cast<std::size_t>(Parsed);
+          llvm::errs() << "Info: two-round merge deferred-pair budget="
+                       << TwoRoundDeferredBudget << "\n";
+        }
+      }
+    } else {
+      TwoRoundMerge = true;
+    }
     TwoRoundMergeDiag = binarysub::env_flag("NOTDEC_TWO_ROUND_DIAG");
     if (const char *AutoScope = std::getenv("NOTDEC_AUTOSCOPE_THRESHOLD")) {
       char *End = nullptr;

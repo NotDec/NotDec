@@ -6294,13 +6294,39 @@ bool ConstraintsGenerator::roundOneMergeAllowed(SimpleType LHS,
   if (!Force && !TwoRoundMerge) {
     return true;
   }
+  // Dynamic budget: once this generator has deferred N pairs, stop gating for
+  // the rest of the run and let the remaining candidates take the single-round
+  // policy.  The cost of the gate is the deferred set, not the binary size
+  // (logs/20261027-01); the flag is permanent so later phases (the second
+  // recheck and the field-followup merges) cannot refill the budget.  A
+  // per-function split was tried and did not bound O2/csplit: its deferrals are
+  // spread over many functions, so the total (not one function's count) is the
+  // cost driver.
+  if (!Force && TwoRoundBudgetExhausted) {
+    return true;
+  }
+  if (!Force && TwoRoundDeferredBudget > 0 &&
+      DeferredRoundOneMerges.size() >= TwoRoundDeferredBudget) {
+    TwoRoundBudgetExhausted = true;
+    TwoRoundBudgetExhaustedAt = DeferredRoundOneMerges.size();
+    if (TwoRoundMergeDiag) {
+      llvm::errs() << "[two-round] deferred-pair budget="
+                   << TwoRoundDeferredBudget << " exhausted at "
+                   << TwoRoundBudgetExhaustedAt
+                   << " -> single-round policy for the rest\n";
+    }
+    return true;
+  }
+  auto Refuse = [&]() -> bool {
+    deferRoundOneMergePair(LHS, RHS);
+    return false;
+  };
   LHS = binarysub::resolve_variable(LHS);
   RHS = binarysub::resolve_variable(RHS);
   auto Left = collectOneLevelStructFieldSlices(LHS);
   auto Right = collectOneLevelStructFieldSlices(RHS);
   if (!Left || !Right || Left->empty() || Right->empty()) {
-    deferRoundOneMergePair(LHS, RHS);
-    return false;
+    return Refuse();
   }
   auto L = *Left;
   auto R = *Right;
@@ -6312,8 +6338,7 @@ bool ConstraintsGenerator::roundOneMergeAllowed(SimpleType LHS,
   };
   if (L.size() != R.size() ||
       !std::equal(L.begin(), L.end(), R.begin(), SameSlice)) {
-    deferRoundOneMergePair(LHS, RHS);
-    return false;
+    return Refuse();
   }
   // Identical (offset,width) slices are not enough: two different objects can
   // share a layout.  Round one also requires the field targets to be the same
@@ -6321,14 +6346,12 @@ bool ConstraintsGenerator::roundOneMergeAllowed(SimpleType LHS,
   auto LeftTargets = collectOneLevelStructPtrFieldTargetGroups(LHS);
   auto RightTargets = collectOneLevelStructPtrFieldTargetGroups(RHS);
   if (LeftTargets.size() != RightTargets.size()) {
-    deferRoundOneMergePair(LHS, RHS);
-    return false;
+    return Refuse();
   }
   for (const auto &[Offset, Targets] : LeftTargets) {
     auto It = RightTargets.find(Offset);
     if (It == RightTargets.end() || It->second.size() != Targets.size()) {
-      deferRoundOneMergePair(LHS, RHS);
-      return false;
+      return Refuse();
     }
     std::vector<const binarysub::TypeNode *> LeftNodes;
     std::vector<const binarysub::TypeNode *> RightNodes;
@@ -6341,8 +6364,7 @@ bool ConstraintsGenerator::roundOneMergeAllowed(SimpleType LHS,
     std::sort(LeftNodes.begin(), LeftNodes.end());
     std::sort(RightNodes.begin(), RightNodes.end());
     if (LeftNodes != RightNodes) {
-      deferRoundOneMergePair(LHS, RHS);
-      return false;
+      return Refuse();
     }
   }
   return true;
@@ -6405,6 +6427,8 @@ void ConstraintsGenerator::recheckDeferredRoundOneMerges() {
   if (TwoRoundMergeDiag) {
     llvm::errs() << "[two-round] refused-round-one=" << RoundOneMergeRefused
                  << " deferred=" << Deferred.size() << " accepted=" << Accepted
+                 << " budget=" << TwoRoundDeferredBudget
+                 << " budget-exhausted=" << (TwoRoundBudgetExhausted ? 1 : 0)
                  << "\n";
   }
 }
