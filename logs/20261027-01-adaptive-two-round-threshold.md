@@ -46,6 +46,7 @@ Bench2 的 native 配置相对 default 只差三处：`NOTDEC_TWO_ROUND_MERGE=1`
 - `src/TypeRecovery/mlsub/MLsubGenerator.cpp:6294-6326`：`ConstraintsGenerator::roundOneMergeAllowed` 在 round one 的字段比较之前检查预算；达到 N 后置 `TwoRoundBudgetExhausted` 并永久返回 true，后续阶段（第二次 recheck、field-followup）不再重新填预算。所有推迟分支统一走 `Refuse` lambda 调用 `deferRoundOneMergePair`。
 - `src/TypeRecovery/mlsub/MLsubGenerator.cpp:6427-6432`：`recheckDeferredRoundOneMerges` 的 `NOTDEC_TWO_ROUND_DIAG` 输出补 `budget` 和 `budget-exhausted`。
 - 构建：`cmake --build /sn640/NotDec/build-notdec-nothreads2 -j16` 通过；microsub2 用 xmake 重链通过。
+- 提交：`c868df60`。
 - 单测：`./build-notdec-nothreads2/bin/MLsubGeneratorTest` 26/26 通过。`TypeBuilderTest` 仍有 3 个 layout/oracle 失败（`TypeBuilderTopFieldRecordLayoutTest` 等），不经过 two-round 代码路径，未作为本次验收依据。
 
 ## 3 预算扫描（当前二进制，未限时的话标注）
