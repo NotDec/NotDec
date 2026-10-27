@@ -10420,12 +10420,30 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
     V2N.merge(From, To);
   }
   std::set<PolarVar> Tys;
+  std::size_t MaxRoots = 0;
+  if (const char *V = std::getenv("NOTDEC_GEN_TYPES_MAX_ROOTS")) {
+    char *End = nullptr;
+    const unsigned long long Parsed = std::strtoull(V, &End, 10);
+    if (End != V && *End == '\0' && Parsed != 0) {
+      MaxRoots = static_cast<std::size_t>(Parsed);
+    }
+  }
+  bool RootBudgetHit = false;
   for (auto &Ent : V2N) {
     if (!Ent.second->isVariableState()) {
       continue;
     }
+    if (MaxRoots != 0 && Tys.size() >= MaxRoots) {
+      RootBudgetHit = true;
+      break;
+    }
     Tys.insert(PolarVar{.var = Ent.second, .pos = true});
     Tys.insert(PolarVar{.var = Ent.second, .pos = false});
+  }
+  if (RootBudgetHit) {
+    llvm::errs() << "[gen-types-budget] roots=" << Tys.size()
+                 << " cap=" << MaxRoots << " scc="
+                 << llvm::StringRef(Name).take_front(80) << "\n";
   }
   auto PolMem = PolarVar{.var = MemoryType, .pos = false};
   auto PolStorage = PolarVar{.var = StorageType, .pos = false};
