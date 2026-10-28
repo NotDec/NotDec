@@ -96,7 +96,6 @@
 | `NOTDEC_WATCH` / `NOTDEC_WATCH_SITES` | 按 vs# id 定点打印（定义在库侧；前端 hook/addsubtype 两个站点也受它控制），见 `external/binarysub/ENV.md` |
 | `NOTDEC_DEFERRED_DIAG` | 打印被推迟的调用子类型；`=<id>[,<id>]` 只看指定变量 |
 | `NOTDEC_TRACE_VALUE` | 打印名字含该子串的值在求解后挂的界 |
-| `NOTDEC_SIMPLIFY_STOP_AFTER_GROUPS` | 简化阶段处理 N 组后停下（调试） |
 | `NOTDEC_CONVERT_PROGRESS` | 转换阶段打印进度 |
 | `NOTDEC_WORKLIST_SNAPSHOT` | 打印 worklist 深度快照 |
 | `NOTDEC_MALLOC_WRAPPER_DEBUG` | 打印分配器包装函数的识别过程 |

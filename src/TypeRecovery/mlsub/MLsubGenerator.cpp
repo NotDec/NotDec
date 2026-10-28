@@ -170,8 +170,6 @@ constexpr llvm::StringLiteral kCallSlotMergeDecisionsFile =
     "CallSlotMergeDecisions.txt";
 constexpr llvm::StringLiteral kLocalSubtypeMergeStatsFile =
     "LocalSubtypeMergeStats.txt";
-constexpr llvm::StringLiteral kSimplifyStopAfterGroupsEnv =
-    "NOTDEC_SIMPLIFY_STOP_AFTER_GROUPS";
 
 using GenTypesClock = std::chrono::steady_clock;
 
@@ -181,19 +179,6 @@ using GenTypesClock = std::chrono::steady_clock;
 // is parallelized later.
 thread_local BottomUpTiming *ActiveBottomUpTimingContext = nullptr;
 thread_local bool ActiveBottomUpPostSummaryContext = false;
-
-std::optional<std::size_t> getSimplifyStopAfterGroups() {
-  const char *Value = std::getenv(kSimplifyStopAfterGroupsEnv.data());
-  if (Value == nullptr || *Value == '\0') {
-    return std::nullopt;
-  }
-  std::uint64_t Parsed = 0;
-  if (llvm::StringRef(Value).getAsInteger(10, Parsed) || Parsed == 0 ||
-      Parsed > std::numeric_limits<std::size_t>::max()) {
-    return std::nullopt;
-  }
-  return static_cast<std::size_t>(Parsed);
-}
 
 struct ProcessCpuSnapshot {
   std::uint64_t TotalUs = 0;
@@ -10395,9 +10380,7 @@ GenTypesTiming
 ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
                                unsigned PointerSizeBytes, bool SolveGlobals,
                                ExtValueLabelCache *DebugLabelCache) {
-  const bool GenTypesDiag =
-      diagEnabled("simplify") ||
-      std::getenv(kSimplifyStopAfterGroupsEnv.data()) != nullptr;
+  const bool GenTypesDiag = diagEnabled("simplify");
   GenTypesTiming Timing;
   auto PhaseWallStart = GenTypesClock::now();
   auto PhaseCpuStart =
@@ -10420,30 +10403,12 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
     V2N.merge(From, To);
   }
   std::set<PolarVar> Tys;
-  std::size_t MaxRoots = 0;
-  if (const char *V = std::getenv("NOTDEC_GEN_TYPES_MAX_ROOTS")) {
-    char *End = nullptr;
-    const unsigned long long Parsed = std::strtoull(V, &End, 10);
-    if (End != V && *End == '\0' && Parsed != 0) {
-      MaxRoots = static_cast<std::size_t>(Parsed);
-    }
-  }
-  bool RootBudgetHit = false;
   for (auto &Ent : V2N) {
     if (!Ent.second->isVariableState()) {
       continue;
     }
-    if (MaxRoots != 0 && Tys.size() >= MaxRoots) {
-      RootBudgetHit = true;
-      break;
-    }
     Tys.insert(PolarVar{.var = Ent.second, .pos = true});
     Tys.insert(PolarVar{.var = Ent.second, .pos = false});
-  }
-  if (RootBudgetHit) {
-    llvm::errs() << "[gen-types-budget] roots=" << Tys.size()
-                 << " cap=" << MaxRoots << " scc="
-                 << llvm::StringRef(Name).take_front(80) << "\n";
   }
   auto PolMem = PolarVar{.var = MemoryType, .pos = false};
   auto PolStorage = PolarVar{.var = StorageType, .pos = false};
@@ -10469,14 +10434,6 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
   };
   binarysub::BulkSimplifyOptions BulkOptions;
   BulkOptions.enableParallel = true;
-  BulkOptions.diagnosticStopAfterGroups = getSimplifyStopAfterGroups();
-  if (const char *V = std::getenv("NOTDEC_SIMPLIFY_MAX_GROUP_NODES")) {
-    char *End = nullptr;
-    const unsigned long long Parsed = std::strtoull(V, &End, 10);
-    if (End != V && *End == '\0' && Parsed != 0) {
-      BulkOptions.maxGroupNodes = static_cast<std::size_t>(Parsed);
-    }
-  }
   // 静态图分析探针：canonicalize 之前 dump roots 可达的引用图，用于
   // 折叠展开爆炸的预检（SCC/路径计数/节点贡献），见 logs/20260731-03。
   if (auto DumpPath = binarysub::log_file_path("type-graph.dot")) {
@@ -10496,21 +10453,6 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
   auto BulkResult = Ts.bulkSimplifyDetailed(Tys, false, BulkOptions);
   Timing.Bulk = finishGenTypesPhase(PhaseWallStart, PhaseCpuStart);
   reportGenTypesStage("bulk", Timing.Bulk);
-  if (BulkResult.status ==
-      binarysub::BulkSimplifyResult::Status::DiagnosticStop) {
-    std::ostringstream Message;
-    Message << "simplify stopped at a complete group boundary: scc="
-            << llvm::StringRef(Name).take_front(80).str()
-            << " groups_completed=" << BulkResult.groupsCompleted
-            << " groups_total=" << BulkResult.groupsTotal;
-    llvm::errs() << "[type-recovery-diagnostic-stop] " << Message.str()
-                 << " lower_started=0 upper_started=0 debug_output_started=0\n";
-    if (!binarysub::env_flag("NOTDEC_SIMPLIFY_ALLOW_PARTIAL")) {
-      throw SimplifyDiagnosticStop(Message.str());
-    }
-    llvm::errs() << "[type-recovery-partial] continuing with processed "
-                    "groups only\n";
-  }
   const auto &Res = BulkResult.types;
 
   PhaseWallStart = GenTypesClock::now();
