@@ -565,6 +565,24 @@ bool isUnknownPNDiffOffsetRange(const OffsetRange &Range) {
   return Range == getUnknownPNDiffOffsetRange();
 }
 
+// Stride ablation (NOTDEC_NO_STRIDE_COLLECT=1)：前端照旧走同一条地址表达式
+// 分析，但交给类型侧的 offset label 只保留常量子项，不再带 `+Ni`。这个 label
+// 是 TypeBuilder 数组/嵌套结构体折叠（convertStruct 的 AllStrides 分支）的唯一
+// 输入，所以关掉它等于在源头关掉 stride 恢复，layout 那一侧一行不用改。
+// 只清收集到的步长：`@0+1i` 这个 unknown 哨兵和负 stride 过滤属于分析本身的
+// 约定，不属于“收集到的步长”，不在这里一起清（否则 unknown 会变成常量 0）。
+bool noStrideCollect() {
+  static const bool Enabled = binarysub::env_flag("NOTDEC_NO_STRIDE_COLLECT");
+  return Enabled;
+}
+
+OffsetRange dropStrideTerms(OffsetRange Range) {
+  if (noStrideCollect()) {
+    Range.access.clear();
+  }
+  return Range;
+}
+
 std::optional<uint64_t> parseConstantFieldOffset(llvm::StringRef FieldName) {
   if (FieldName.empty() || FieldName.contains("+") ||
       FieldName.contains("i")) {
@@ -660,6 +678,14 @@ std::optional<OffsetRange> matchPNDiffOffsetRangeNoNegativeAccess(
   R->access.erase(std::remove_if(R->access.begin(), R->access.end(),
                                  [](ArrayOffset Val) { return Val.Size < 0; }),
                   R->access.end());
+  if (noStrideCollect()) {
+    // unknown 哨兵（`@0+1i`）是“这条整数表达式算不出常量偏移”，不是常量 0；
+    // A1 下宁可不发这条 ptr-add 事实，也不要编一个 `@0` 的成员出来。
+    if (isUnknownPNDiffOffsetRange(*R)) {
+      return std::nullopt;
+    }
+    return dropStrideTerms(std::move(*R));
+  }
   return R;
 }
 
@@ -777,7 +803,7 @@ std::optional<OffsetRange> getGEPOffsetRange(const llvm::GEPOperator &GEP,
     }
     Range.access.emplace_back(*Scale);
   }
-  return Range;
+  return dropStrideTerms(std::move(Range));
 }
 
 bool lowerGEPOperatorAsPtrAdd(ConstraintsGenerator &CG,
