@@ -289,6 +289,47 @@ struct ConstraintsGenerator {
   void addAccessCapability(SimpleType Addr, SimpleType Cap,
                            llvm::StringRef Origin);
 
+  // Ablation switch NOTDEC_ACCESS_ONLY_OFFSETS=1: pointer arithmetic records
+  // the Mem{@o: result} relation but does not emit it.  A load/store
+  // materializes the relation only when it directly uses the recorded address
+  // value (see materializeDeferredPtrAdds).  An address that escapes through a
+  // copy, spill, phi, or call keeps its access capabilities but loses the
+  // relation to its base, which is the "offsets at accesses" discipline of
+  // prior subtyping systems.  The front end, S2, the merge policy,
+  // polymorphic markings, the read/write split, C-Store-Load, and the budgets
+  // are unchanged.  Unset keeps the default path untouched.
+  bool AccessOnlyOffsets = false;
+  struct DeferredPtrAdd {
+    ExtValuePtr Base;
+    ExtValuePtr Result;
+    OffsetRange Off;
+    std::string Origin;
+  };
+  std::map<ExtValuePtr, std::vector<DeferredPtrAdd>> DeferredPtrAdds;
+  // addRemapType() says two values denote the same address (casts and all-zero
+  // GEPs).  Keep the alias both ways so an access can use either side.
+  std::map<ExtValuePtr, ExtValuePtr> DeferredAlias;
+  // StackObject and HeapObject have no operator==, so std::variant's equality
+  // is unavailable; compare the strict weak order both ways instead.
+  static bool sameExtValuePtr(const ExtValuePtr &A, const ExtValuePtr &B) {
+    return !(A < B) && !(B < A);
+  }
+  std::set<ExtValuePtr> AccessedAddresses;
+  // Type nodes of the addresses a load/store used.  PNDiff can report a
+  // ptr-add after the access was visited, so setAsPtrAdd also materializes
+  // immediately when the result already resolves to one of these nodes.
+  std::set<const binarysub::TypeNode *> AccessedTypeNodes;
+  std::set<std::pair<ExtValuePtr, std::string>> EmittedPtrAdds;
+  std::uint64_t DeferredPtrAddCount = 0;
+  std::uint64_t MaterializedPtrAddCount = 0;
+  std::uint64_t AccessedDeferredCount = 0;
+  std::uint64_t AccessedOtherCount = 0;
+  void recordAccessAddress(ExtValuePtr Addr);
+  void materializeDeferredPtrAdds();
+  ExtValuePtr resolveDeferredAlias(ExtValuePtr Addr) const;
+  bool isAccessedType(SimpleType Ty) const;
+  void emitDeferredPtrAdd(const DeferredPtrAdd &Entry);
+
   // Pair of struct-pointer contents stored in the same pointer slot.  The
   // policy only merges targets after both already look like struct pointers, so
   // scalar pointers and byte buffers stay separate.
@@ -726,6 +767,7 @@ struct ConstraintsGenerator {
     configurePNDiffCallbacks();
     AddressOffsetAtAccessOnly =
         binarysub::env_flag("NOTDEC_MEM_ACCESS_OFFSET_ONLY");
+    AccessOnlyOffsets = binarysub::env_flag("NOTDEC_ACCESS_ONLY_OFFSETS");
     if (auto *Mode = std::getenv("NOTDEC_LOCAL_SUBTYPE_MERGE_MODE")) {
       if (std::strcmp(Mode, "pointer") == 0) {
         LocalSubtypeMode = LocalSubtypeMergeMode::Pointer;
@@ -1515,6 +1557,35 @@ struct ConstraintsGenerator {
     // padding, not a member of whatever object the frame is later merged into.
     // Keep the P/N relation above; do not emit an object field for it.
     if (isStackCanarySlotValue(result)) {
+      return;
+    }
+    if (AccessOnlyOffsets) {
+      // The relation is evidence for a field only if some access consumes this
+      // exact address value.  Record it now and let the load/store path
+      // materialize it; PNDiff only reports ptr-adds during PG.solve(), so the
+      // decision cannot be made while visiting the load/store itself.
+      auto &Entries = DeferredPtrAdds[result];
+      bool Duplicate = false;
+      for (const auto &Entry : Entries) {
+        if (sameExtValuePtr(Entry.Base, basePtr) && Entry.Off == Off) {
+          Duplicate = true;
+          break;
+        }
+      }
+      if (!Duplicate) {
+        Entries.push_back(DeferredPtrAdd{.Base = basePtr,
+                                         .Result = result,
+                                         .Off = Off,
+                                         .Origin = Origin.str()});
+        ++DeferredPtrAddCount;
+        // PNDiff may report the add only after the load/store was visited;
+        // materialize now if the access already reached this type node.
+        if (isAccessedType(ResultNode)) {
+          emitDeferredPtrAdd(Entries.back());
+        }
+      }
+      // Keep the result usable as an object view, as in the default path.
+      addSubtype(ResultNode, binarysub::make_record({}));
       return;
     }
     // Every "frame + constant" walk emits its member field: the frame is the

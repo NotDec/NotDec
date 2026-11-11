@@ -4136,7 +4136,12 @@ BottomUpTiming ConstraintsGenerator::run() {
     auto F = getNodeOrNull(const_cast<llvm::Function *>(Func1));
     assert(F->getAsVariableState() != nullptr);
   }
-  Measure(BottomUpStage::PNDiffSolve, [&] { PG.solve(); });
+  Measure(BottomUpStage::PNDiffSolve, [&] {
+    PG.solve();
+    // PNDiff reports ptr-adds only while solving, so the access-side
+    // materialization has to wait until the solve is complete.
+    materializeDeferredPtrAdds();
+  });
   Measure(BottomUpStage::CallInterfaceMerge, [&] {
     auto Merged = applyCallInterfaceMergePolicy();
     llvm::errs() << "Info: transactional call interface merge policy merged "
@@ -8643,6 +8648,117 @@ void ConstraintsGenerator::addAccessCapability(SimpleType Addr, SimpleType Cap,
   addSubtype(Addr, Cap);
 }
 
+void ConstraintsGenerator::recordAccessAddress(ExtValuePtr Addr) {
+  if (!AccessOnlyOffsets) {
+    return;
+  }
+  if (auto Ty = getNodeOrNull(Addr)) {
+    AccessedTypeNodes.insert(binarysub::resolve_variable(Ty).get());
+  }
+  AccessedAddresses.insert(std::move(Addr));
+}
+
+bool ConstraintsGenerator::isAccessedType(SimpleType Ty) const {
+  if (!Ty) {
+    return false;
+  }
+  return AccessedTypeNodes.count(binarysub::resolve_variable(Ty).get()) != 0;
+}
+
+ExtValuePtr
+ConstraintsGenerator::resolveDeferredAlias(ExtValuePtr Addr) const {
+  // Casts and all-zero GEPs denote the same address.  Follow the alias chain
+  // recorded by addRemapType(); the visited set also makes a malformed cycle
+  // terminate.
+  std::set<ExtValuePtr> Seen;
+  while (Seen.insert(Addr).second) {
+    auto It = DeferredAlias.find(Addr);
+    if (It == DeferredAlias.end()) {
+      break;
+    }
+    Addr = It->second;
+  }
+  return Addr;
+}
+
+void ConstraintsGenerator::emitDeferredPtrAdd(const DeferredPtrAdd &Entry) {
+  const std::string OffsetName = Entry.Off.str();
+  if (!EmittedPtrAdds.insert({Entry.Result, OffsetName}).second) {
+    return;
+  }
+  auto Base = resolveDeferredAlias(Entry.Base);
+  auto BaseNode = getOrInsertNode(Base);
+  auto ResultNode = getOrInsertNode(Entry.Result);
+  std::vector<std::pair<std::string, SimpleType>> Fields;
+  Fields.emplace_back(OffsetName, ResultNode);
+  const auto Kind = llvm::StringRef(Entry.Origin).starts_with("gep:")
+                        ? BoundOriginKind::Gep
+                        : BoundOriginKind::PtrAdd;
+  {
+    BoundOriginScope Scope(*this, Entry.Origin, Kind);
+    std::vector<std::vector<std::uint32_t>> FieldOrigins;
+#ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
+    if (Scope.originId() != BoundOriginScope::kNoOriginId) {
+      FieldOrigins.push_back({Scope.originId()});
+    }
+#endif
+    addSubtype(BaseNode, binarysub::make_record(std::move(Fields),
+                                                std::move(FieldOrigins)));
+  }
+  ++MaterializedPtrAddCount;
+}
+
+void ConstraintsGenerator::materializeDeferredPtrAdds() {
+  if (!AccessOnlyOffsets) {
+    return;
+  }
+
+  // Start from the addresses that a load/store actually used.  Following the
+  // recorded base chain upward keeps nested pointer arithmetic (q = p + 8;
+  // r = q + 4; load(r)) connected, while a copied or spilled address has no
+  // entry and therefore keeps its access capability without a base relation.
+  std::vector<ExtValuePtr> Work;
+  Work.reserve(AccessedAddresses.size());
+  for (const auto &Addr : AccessedAddresses) {
+    Work.push_back(resolveDeferredAlias(Addr));
+  }
+  // The insertion order of bounds affects the printed layout; sort the roots
+  // by a stable value label so two runs of the same input agree.
+  llvm::sort(Work, [](const ExtValuePtr &A, const ExtValuePtr &B) {
+    return toStableString(A) < toStableString(B);
+  });
+
+  std::set<ExtValuePtr> Visited;
+  for (std::size_t I = 0; I < Work.size(); ++I) {
+    auto Current = Work[I];
+    if (!Visited.insert(Current).second) {
+      continue;
+    }
+    auto It = DeferredPtrAdds.find(Current);
+    if (It == DeferredPtrAdds.end()) {
+      ++AccessedOtherCount;
+      continue;
+    }
+    ++AccessedDeferredCount;
+    for (const auto &Entry : It->second) {
+      emitDeferredPtrAdd(Entry);
+      // The base may itself be a derived address (q = p + 8; r = q + 4);
+      // materialize its relation as well so the chain reaches the root.
+      Work.push_back(resolveDeferredAlias(Entry.Base));
+    }
+  }
+
+  if (DeferredPtrAddCount != 0 || AccessedDeferredCount != 0) {
+    llvm::errs() << "[offset-at-access] deferred=" << DeferredPtrAddCount
+                 << " materialized=" << MaterializedPtrAddCount
+                 << " escaped="
+                 << (DeferredPtrAddCount - MaterializedPtrAddCount)
+                 << " accesses=" << AccessedAddresses.size()
+                 << " accessed_deferred=" << AccessedDeferredCount
+                 << " accessed_other=" << AccessedOtherCount << "\n";
+  }
+}
+
 void ConstraintsGenerator::recordStore(ExtValuePtr Addr, SimpleType ValueTy,
                                        unsigned BitSize,
                                        llvm::Instruction *Source) {
@@ -8839,6 +8955,12 @@ SimpleType ConstraintsGenerator::addRemapType(ExtValuePtr Val,
                                               ExtValuePtr Target) {
   auto Ty = getNodeOrNull(Target);
   assert(Ty != nullptr);
+  if (AccessOnlyOffsets && !sameExtValuePtr(Val, Target)) {
+    // A cast or all-zero GEP says both values denote the same address; the
+    // load/store may use either side, so record the alias in both directions.
+    DeferredAlias[Val] = Target;
+    DeferredAlias[Target] = Val;
+  }
   auto N = getNodeOrNull(Val);
   if (N == Ty) {
     attachExternalValueHandle(Ty, Val);
@@ -14435,6 +14557,7 @@ void ConstraintsGenerator::MLsubVisitor::visitLoadInst(LoadInst &I) {
   // A canary slot is frame padding; do not turn its load/store into a field.
   const bool CanaryAccess = isStackCanarySlotValue(Addr);
   if (!CanaryAccess) {
+    cg.recordAccessAddress(Addr);
     cg.addConstantMemoryField(Addr);
     cg.addAccessCapability(
         PtrVal, ptrAccessCapability(RetVal, BitSize, /*Store=*/false),
@@ -14481,6 +14604,7 @@ void ConstraintsGenerator::MLsubVisitor::visitStoreInst(StoreInst &I) {
   const bool CanaryAccess = isStackCanarySlotValue(Addr) ||
                             isOpaqueSegmentReadValue(I.getValueOperand());
   if (!CanaryAccess) {
+    cg.recordAccessAddress(Addr);
     cg.recordStore(Addr, StoreVal, BitSize, &I);
     cg.addConstantMemoryField(Addr);
     cg.addAccessCapability(
