@@ -130,6 +130,11 @@ struct PolyPolicyConfig {
   // stay monomorphic (shared across call sites).  Populated from the policy
   // field "monomorphic_positions" as {name: "args=0,2;ret=1"}.
   std::map<std::string, PolymorphicPositionSpec> MonomorphicPositions;
+  // Positive form of the same annotation: only these positions are generalized
+  // per call site; every other argument/return stays shared.  Converted to the
+  // negative MonomorphicPositions spec once the LLVM signature (arity) is
+  // known, so it uses the same solver path.
+  std::map<std::string, PolymorphicPositionSpec> PolymorphicPositions;
   // Import semantics: "ret_alias_of_arg": {"memcpy": 0} means the value a call
   // returns IS the object passed as argument 0 (memcpy/memmove return dest).
   // Needed when the callee has no body: a real body encodes the same fact by
@@ -1020,6 +1025,34 @@ PolyPolicyConfig loadPolyPolicyConfig() {
     Config.PolyFuncs.insert(Name->str());
   }
 
+  auto ParsePositionSpec = [&](const llvm::json::Value &Value,
+                               llvm::StringRef Field,
+                               llvm::StringRef Name)
+      -> std::optional<PolymorphicPositionSpec> {
+    if (auto Text = Value.getAsString()) {
+      return PolymorphicPositionSpec::parse(*Text);
+    }
+    const auto *SpecObj = Value.getAsObject();
+    if (SpecObj == nullptr) {
+      return std::nullopt;
+    }
+    PolymorphicPositionSpec Parsed;
+    if (auto *Args = SpecObj->getArray("args")) {
+      for (size_t Index = 0; Index < Args->size(); ++Index) {
+        auto Arg = (*Args)[Index].getAsInteger();
+        if (!Arg || *Arg < 0) {
+          failPolyPolicy(appendJSONPath(Field, Name),
+                         "expected a non-negative argument index");
+        }
+        Parsed.MonomorphicArgs.push_back(static_cast<unsigned>(*Arg));
+      }
+    }
+    if (auto Ret = SpecObj->getBoolean("return")) {
+      Parsed.MonomorphicReturn = *Ret;
+    }
+    return Parsed;
+  };
+
   if (auto *MonoObj = Obj->getObject("monomorphic_positions")) {
     for (auto &Ent : *MonoObj) {
       std::optional<PolymorphicPositionSpec> Spec;
@@ -1048,6 +1081,20 @@ PolyPolicyConfig loadPolyPolicyConfig() {
                        "string such as args=0,2;ret=1");
       }
       Config.MonomorphicPositions[Ent.first.str()] = *Spec;
+    }
+  }
+
+  if (auto *PolyObj = Obj->getObject("polymorphic_positions")) {
+    for (auto &Ent : *PolyObj) {
+      auto Spec = ParsePositionSpec(Ent.second, "polymorphic_positions",
+                                    Ent.first.str());
+      if (!Spec) {
+        failPolyPolicy(
+            appendJSONPath("polymorphic_positions", Ent.first.str()),
+            "expected an object {args:[...], return:bool} or a string such "
+            "as args=0,2;ret=1");
+      }
+      Config.PolymorphicPositions[Ent.first.str()] = *Spec;
     }
   }
 
@@ -1080,6 +1127,18 @@ PolyPolicyConfig loadPolyPolicyConfig() {
         }
         if (!Parsed.empty()) {
           Config.MonomorphicPositions[Name] = Parsed;
+        }
+      }
+      if (const auto *Poly = Spec->getObject("polymorphic_positions")) {
+        llvm::json::Object PolyCopy = *Poly;
+        const llvm::json::Value PolyValue(std::move(PolyCopy));
+        if (auto Parsed = ParsePositionSpec(PolyValue, "polymorphic_positions",
+                                            Name)) {
+          Config.PolymorphicPositions[Name] = *Parsed;
+        }
+      } else if (auto Text = Spec->getString("polymorphic_positions")) {
+        if (auto Parsed = PolymorphicPositionSpec::parse(*Text)) {
+          Config.PolymorphicPositions[Name] = *Parsed;
         }
       }
       if (auto *Sem = Spec->getObject("import_semantics")) {
@@ -4000,6 +4059,39 @@ void ConstraintsGenerator::emitTypeRecoveryTrace(const std::string &Message) {
   binarysub::binarysub_trace(Message);
 }
 
+void ConstraintsGenerator::createFunctionNodes() {
+  if (FunctionNodesCreated) {
+    return;
+  }
+  FunctionNodesCreated = true;
+  // SCCs is pointer-ordered, so use function names to keep node creation and
+  // recursive constraint insertion stable across ASLR runs.
+  std::vector<const llvm::Function *> SortedSCCs(SCCs.begin(), SCCs.end());
+  llvm::sort(SortedSCCs, [](const llvm::Function *A,
+                            const llvm::Function *B) {
+    return A->getName() < B->getName();
+  });
+  CurrentConstraintStats = {};
+  auto Start = startBottomUpPhase(ConstraintDiagEnabled);
+  for (const llvm::Function *Func1 : SortedSCCs) {
+    auto Func = const_cast<llvm::Function *>(Func1);
+    auto F = createNode(Func);
+    std::vector<SimpleType> Args;
+    for (unsigned I = 0; I < Func->arg_size(); ++I) {
+      Args.push_back(createNode(Func->getArg(I)));
+    }
+    SimpleType Ret = nullptr;
+    if (!Func->getReturnType()->isVoidTy()) {
+      Ret = Func->getReturnType()->isAggregateType()
+                ? makeFunctionAggregateReturnRecord(*Func)
+                : createNode(ReturnValue{.Func = Func});
+    }
+    addSubtype(binarysub::make_function(Args, Ret), F);
+  }
+  FunctionNodeTiming =
+      finishBottomUpPhase(Start, CurrentConstraintStats, ConstraintDiagEnabled);
+}
+
 BottomUpTiming ConstraintsGenerator::run() {
   BottomUpTiming Timing;
   ActiveBottomUpTimingContext = &Timing;
@@ -4019,23 +4111,13 @@ BottomUpTiming ConstraintsGenerator::run() {
     return A->getName() < B->getName();
   });
 
-  Measure(BottomUpStage::FunctionNodes, [&] {
-    for (const llvm::Function *Func1 : SortedSCCs) {
-      auto Func = const_cast<llvm::Function *>(Func1);
-      auto F = createNode(Func);
-      std::vector<SimpleType> Args;
-      for (unsigned I = 0; I < Func->arg_size(); ++I) {
-        Args.push_back(createNode(Func->getArg(I)));
-      }
-      SimpleType Ret = nullptr;
-      if (!Func->getReturnType()->isVoidTy()) {
-        Ret = Func->getReturnType()->isAggregateType()
-                  ? makeFunctionAggregateReturnRecord(*Func)
-                  : createNode(ReturnValue{.Func = Func});
-      }
-      addSubtype(binarysub::make_function(Args, Ret), F);
-    }
-  });
+  // Function/argument/return nodes may have been pre-created by
+  // bottomUpPhase() so that a caller in a deeper region can constrain an
+  // unmarked callee whose own pass runs later.
+  if (!FunctionNodesCreated) {
+    createFunctionNodes();
+  }
+  Timing.at(BottomUpStage::FunctionNodes) = FunctionNodeTiming;
 
   Measure(BottomUpStage::VisitorConstraints, [&] {
     for (const llvm::Function *Func : SortedSCCs) {
@@ -7910,6 +7992,9 @@ void ConstraintsGenerator::deferCallConstraint(
       .SubtypeLHS = SubtypeLHS,
       .ActualFunc = ActualFunc,
       .FormalFunc = FormalFunc});
+  if (OnCallActuals) {
+    OnCallActuals(Target, ActualFunc);
+  }
 }
 
 void ConstraintsGenerator::applyDeferredCallConstraints() {
@@ -8546,6 +8631,12 @@ std::size_t ConstraintsGenerator::applyStructPtrLoadStoreMergePolicy() {
   Merged += applyStructPtrSlotMergeCandidates("store-store-struct-ptr");
   Merged += applyStructPtrSlotMergeCandidates("load-store-struct-ptr");
   return Merged;
+}
+
+void ConstraintsGenerator::addAccessCapability(SimpleType Addr, SimpleType Cap,
+                                               llvm::StringRef Origin) {
+  BoundOriginScope Scope(*this, Origin);
+  addSubtype(Addr, Cap);
 }
 
 void ConstraintsGenerator::recordStore(ExtValuePtr Addr, SimpleType ValueTy,
@@ -9609,6 +9700,30 @@ resolvePolymorphicPositionSpec(const llvm::Function &F) {
     }
     return It->second;
   }
+  // Positive position annotation: generalize only the listed positions.  The
+  // solver consumes the negative form, so fill in every other argument and the
+  // return.  The function still has to be marked (a scheme boundary); without
+  // the mark there is nothing to instantiate.
+  static const std::map<std::string, PolymorphicPositionSpec> PolyPolicy =
+      loadPolyPolicyConfig().PolymorphicPositions;
+  if (auto It = PolyPolicy.find(Name); It != PolyPolicy.end()) {
+    PolymorphicPositionSpec Neg;
+    for (unsigned I = 0; I < F.arg_size(); ++I) {
+      if (std::find(It->second.MonomorphicArgs.begin(),
+                    It->second.MonomorphicArgs.end(),
+                    I) == It->second.MonomorphicArgs.end()) {
+        Neg.MonomorphicArgs.push_back(I);
+      }
+    }
+    if (!It->second.MonomorphicReturn) {
+      Neg.MonomorphicReturn = true;
+    }
+    if (binarysub::env_flag("NOTDEC_POLY_MONO_DIAG")) {
+      llvm::errs() << "[poly-mono-resolve] " << Name
+                   << " from positive policy: " << Neg.str() << "\n";
+    }
+    return Neg.empty() ? PolymorphicPositionSpec{} : Neg;
+  }
   return {};
 }
 
@@ -9955,6 +10070,224 @@ void MLsubRecovery::applyExtraConstraints(ConstraintsGenerator &G,
                               &WrotePNDiffOverrideWarningHeader);
 }
 
+
+namespace {
+
+// Structural, variable-id-independent shape of a call-site type.  Two callers
+// that pass the same pointee layout produce the same string even though their
+// type variables have different ids/levels; this is what the polymorphic
+// candidate report counts.  Depth and bound-count caps keep pathological
+// graphs from producing unbounded strings.
+struct PolyShape {
+  std::uint64_t Hash = 1469598103934665603ULL; // FNV-1a offset basis
+  bool HasRecord = false;
+};
+
+inline void polyMix(PolyShape &Shape, std::uint64_t Value) {
+  Shape.Hash ^= Value;
+  Shape.Hash *= 1099511628211ULL; // FNV-1a prime
+}
+
+inline void polyMixString(PolyShape &Shape, llvm::StringRef Text) {
+  for (char C : Text) {
+    polyMix(Shape, static_cast<unsigned char>(C));
+  }
+  polyMix(Shape, 0xFF);
+}
+
+// Low-cost structural fingerprint of a call-site type.  Variables hash by size
+// and by the fingerprints of up to six bounds (sorted, so bound order does not
+// matter); records hash by field count and up to eight field fingerprints.
+// The depth is capped at 2: enough to distinguish pointee layouts, cheap
+// enough to run on every deferred call.  HasRecord tells the report whether
+// the shape contains a record or function, which filters primitive-width
+// noise from the candidate list.
+PolyShape polyTypeShape(const SimpleType &Ty, unsigned Depth,
+                        std::set<const binarysub::TypeNode *> &Seen) {
+  PolyShape Shape;
+  if (!Ty) {
+    polyMix(Shape, 0xFFFFFFFFFFFFFFFFULL);
+    return Shape;
+  }
+  if (Depth > 2) {
+    polyMix(Shape, 0xFFFFFFFFFFFFFFFEULL);
+    return Shape;
+  }
+  auto Resolved = binarysub::resolve_variable(Ty);
+  if (Resolved.get() != Ty.get()) {
+    return polyTypeShape(Resolved, Depth, Seen);
+  }
+  if (auto *P = Ty->getAsTPrimitive()) {
+    polyMixString(Shape, P->name);
+    polyMix(Shape, P->size);
+    return Shape;
+  }
+  if (auto *V = Ty->getAsVariableState()) {
+    if (!Seen.insert(Ty.get()).second) {
+      polyMix(Shape, 0xFFFFFFFFFFFFFFFDULL);
+      Shape.HasRecord = true;
+      return Shape;
+    }
+    polyMix(Shape, V->size);
+    std::vector<PolyShape> Bounds;
+    Bounds.reserve(V->lowerBounds.size() + V->upperBounds.size());
+    for (const auto &B : V->lowerBounds) {
+      Bounds.push_back(polyTypeShape(B, Depth + 1, Seen));
+    }
+    for (const auto &B : V->upperBounds) {
+      Bounds.push_back(polyTypeShape(B, Depth + 1, Seen));
+    }
+    std::sort(Bounds.begin(), Bounds.end(),
+              [](const PolyShape &A, const PolyShape &B) {
+                return A.Hash < B.Hash;
+              });
+    Bounds.erase(std::unique(Bounds.begin(), Bounds.end(),
+                             [](const PolyShape &A, const PolyShape &B) {
+                               return A.Hash == B.Hash;
+                             }),
+                 Bounds.end());
+    if (Bounds.size() > 6) {
+      Bounds.resize(6);
+    }
+    for (const PolyShape &B : Bounds) {
+      polyMix(Shape, B.Hash);
+      polyMix(Shape, 0xABCDEFULL);
+      Shape.HasRecord |= B.HasRecord;
+    }
+    Seen.erase(Ty.get());
+    return Shape;
+  }
+  if (auto *F = Ty->getAsTFunction()) {
+    Shape.HasRecord = true;
+    polyMix(Shape, F->args.size());
+    for (std::size_t I = 0; I < F->args.size() && I < 8; ++I) {
+      polyMix(Shape, polyTypeShape(F->args[I], Depth + 1, Seen).Hash);
+    }
+    polyMix(Shape, polyTypeShape(F->result, Depth + 1, Seen).Hash);
+    return Shape;
+  }
+  if (auto *M = Ty->getAsTMemObject()) {
+    Shape.HasRecord = true;
+    polyMix(Shape, M->fields.size());
+    std::vector<std::uint64_t> Fields;
+    Fields.reserve(M->fields.size());
+    for (const auto &[Name, FieldTy] : M->fields) {
+      PolyShape FieldShape = polyTypeShape(FieldTy, Depth + 1, Seen);
+      polyMixString(Shape, Name);
+      Fields.push_back(FieldShape.Hash);
+    }
+    std::sort(Fields.begin(), Fields.end());
+    if (Fields.size() > 8) {
+      Fields.resize(8);
+    }
+    for (std::uint64_t Hash : Fields) {
+      polyMix(Shape, Hash);
+    }
+    if (M->directLoad) {
+      polyMix(Shape, M->directLoad->Size);
+    }
+    if (M->directStore) {
+      polyMix(Shape, M->directStore->Size);
+    }
+    return Shape;
+  }
+  polyMix(Shape, 0xFFFFFFFFFFFFFFFCULL);
+  return Shape;
+}
+
+} // namespace
+
+void MLsubRecovery::recordPolyCallEvidence(llvm::Function &Target,
+                                           const SimpleType &ActualFunc) {
+  auto Resolved = binarysub::resolve_variable(ActualFunc);
+  auto *Fn = Resolved ? Resolved->getAsTFunction() : nullptr;
+  if (Fn == nullptr) {
+    return;
+  }
+  auto Record = [&](int Position, const SimpleType &Arg) {
+    if (!Arg) {
+      return;
+    }
+    std::set<const binarysub::TypeNode *> Seen;
+    PolyShape Shape = polyTypeShape(Arg, 0, Seen);
+    std::string Key = (Shape.HasRecord ? "r" : "v");
+    Key += std::to_string(Shape.Hash);
+    auto &Entry = PolyCallEvidenceByPosition[{&Target, Position}];
+    ++Entry.Calls;
+    if (Entry.Shapes.size() < 128) {
+      Entry.Shapes.insert(std::move(Key));
+    }
+  };
+  for (unsigned I = 0; I < Fn->args.size(); ++I) {
+    Record(static_cast<int>(I), Fn->args[I]);
+  }
+  Record(-1, Fn->result);
+}
+
+void MLsubRecovery::writePolyCallEvidenceReport() const {
+  std::optional<std::string> Path;
+  if (const char *Explicit = std::getenv("NOTDEC_POLY_CANDIDATE_REPORT");
+      Explicit != nullptr && *Explicit != '\0') {
+    Path = Explicit;
+  } else {
+    Path = binarysub::log_file_path("poly-candidates.tsv");
+  }
+  if (!Path) {
+    return;
+  }
+  std::error_code EC;
+  llvm::raw_fd_ostream Out(*Path, EC, llvm::sys::fs::OF_Text);
+  if (EC) {
+    llvm::errs() << "Error: cannot write polymorphic candidate report to "
+                 << *Path << ": " << EC.message() << "\n";
+    return;
+  }
+  struct Row {
+    std::string Name;
+    bool Defined = false;
+    int Position = 0;
+    std::size_t Calls = 0;
+    std::size_t Distinct = 0;
+    std::string Shapes;
+  };
+  std::vector<Row> Rows;
+  Rows.reserve(PolyCallEvidenceByPosition.size());
+  for (const auto &[Key, Entry] : PolyCallEvidenceByPosition) {
+    const auto *Fn = Key.first;
+    if (Fn == nullptr || !Fn->hasName()) {
+      continue;
+    }
+    std::string Shapes;
+    for (const auto &Shape : Entry.Shapes) {
+      if (!Shapes.empty()) {
+        Shapes += "|";
+      }
+      Shapes += Shape;
+    }
+    Rows.push_back(Row{.Name = Fn->getName().str(),
+                       .Defined = !Fn->isDeclaration(),
+                       .Position = Key.second,
+                       .Calls = Entry.Calls,
+                       .Distinct = Entry.Shapes.size(),
+                       .Shapes = std::move(Shapes)});
+  }
+  llvm::sort(Rows, [](const Row &A, const Row &B) {
+    return std::tie(A.Name, A.Position) < std::tie(B.Name, B.Position);
+  });
+  Out << "# function\tdefined\tposition\tcalls\tdistinct\tshapes\n";
+  for (const Row &R : Rows) {
+    Out << R.Name << "\t" << (R.Defined ? 1 : 0) << "\t";
+    if (R.Position < 0) {
+      Out << "ret";
+    } else {
+      Out << "arg" << R.Position;
+    }
+    Out << "\t" << R.Calls << "\t" << R.Distinct << "\t" << R.Shapes << "\n";
+  }
+  llvm::errs() << "Info: polymorphic candidate report written to " << *Path
+               << " (" << Rows.size() << " positions)\n";
+}
+
 void MLsubRecovery::bottomUpPhase() {
   const bool ConstraintDiag = diagEnabled("timing");
   std::optional<BottomUpTiming> TotalTiming;
@@ -10012,9 +10345,31 @@ void MLsubRecovery::bottomUpPhase() {
       }
     }
   }
-  // Iterate bottom up.
-  for (std::size_t Ind = AG.AllSCCs.size(); Ind-- > 0;) {
-    auto &Data = AG.AllSCCs.at(Ind);
+  // Dominator mode shares unmarked callees, so a caller may constrain an
+  // ancestor-region monotype whose own pass runs later.  Pre-create every
+  // generator's function nodes.  The historical mode keeps the original
+  // on-demand construction to reproduce the old variable numbering.
+  const bool DominatorLevels =
+      binarysub::env_flag("NOTDEC_POLY_DOMINATOR_LEVELS");
+  // Shape evidence is only built when a report is requested; production runs
+  // must not pay for it.
+  const bool WantPolyCallEvidence = [] {
+    if (const char *Path = std::getenv("NOTDEC_POLY_CANDIDATE_REPORT");
+        Path != nullptr && *Path != '\0') {
+      return true;
+    }
+    return binarysub::log_file_path("poly-candidates.tsv").has_value();
+  }();
+
+  // Construct every region and create its function/argument/return nodes
+  // before solving anything.  A caller in a deeper region adds its call-site
+  // constraints to an unmarked callee in an ancestor region, and that callee
+  // is solved later, so its nodes must already exist when the caller runs.
+  auto MakeGenerator = [&](std::size_t Index) -> ConstraintsGenerator & {
+    auto &Data = AG.AllSCCs.at(Index);
+    if (Data.Generator) {
+      return *Data.Generator;
+    }
     std::set<llvm::Function *> OpaqueBodies;
     for (auto *Func : SortedFunctions(Data.SCCSet)) {
       if (!isOpaqueBody(*Func)) {
@@ -10031,17 +10386,15 @@ void MLsubRecovery::bottomUpPhase() {
 #ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
     Data.Generator->BoundOrigins = RecoveryBoundOrigins;
 #endif
-    auto &G = Data.Generator;
+    if (WantPolyCallEvidence) {
+      Data.Generator->OnCallActuals =
+          [this](llvm::Function &Target, const SimpleType &ActualFunc) {
+            recordPolyCallEvidence(Target, ActualFunc);
+          };
+    }
+    auto &G = *Data.Generator;
     // insert ContraVariantValues
-    if (Ind == 0) {
-      // // add main arguments
-      // if (auto Main = Mod.getFunction("main")) {
-      //   for (auto &Arg: Main->args()) {
-      //     G->ContraVariantValues.insert(&Arg);
-      //   }
-      // }
-      // TODO parameters with unknown type
-    } else {
+    if (Data.level != 0) {
       // find SCC interface functions.
       for (auto N : Data.Nodes) {
         if (AG.Callee2Callers.count(N) == 0) {
@@ -10050,14 +10403,29 @@ void MLsubRecovery::bottomUpPhase() {
         for (auto Caller : AG.Callee2Callers[N]) {
           if (auto F = Caller->getFunction()) {
             for (auto &Arg : F->args()) {
-              G->ContraVariantValues.insert(&Arg);
+              G.ContraVariantValues.insert(&Arg);
             }
           }
         }
       }
     }
+    return G;
+  };
+  if (DominatorLevels) {
+    for (std::size_t Index : AG.SolveOrder) {
+      MakeGenerator(Index).createFunctionNodes();
+    }
+  }
 
+  // Solve in dependency order (AG.SolveOrder): scheme regions first, then
+  // their callers, and monotype regions after every caller has contributed.
+  std::size_t SolvedGroups = 0;
+  for (std::size_t Ind : AG.SolveOrder) {
+    auto &Data = AG.AllSCCs.at(Ind);
+    MakeGenerator(Ind);
+    auto &G = Data.Generator;
     auto CurrentTiming = G->run();
+    ++SolvedGroups;
     ActiveBottomUpTimingContext = &CurrentTiming;
     ActiveBottomUpPostSummaryContext = false;
 
@@ -10135,19 +10503,33 @@ void MLsubRecovery::bottomUpPhase() {
                        << AG.AllSCCs.size() << ")\n";
           continue;
         }
-        assert(Ind2 > Ind);
         auto &TData = AG.AllSCCs[Ind2];
+        assert(TData.Generator != nullptr);
         auto TargetG = TData.Generator;
         auto TargetFTy = TargetG->getNodeOrNull(F);
         auto TargetLevel = binarysub::level_of(TargetFTy);
         assert(TargetLevel >= 0);
         assert(TData.level == static_cast<unsigned int>(TargetLevel));
-        // prepareSCC() keeps polymorphic SCCs as summary boundaries, so a
-        // polymorphic callee is always strictly higher. Non-polymorphic
-        // callees can be reached from one level below (same-level
-        // cross-generator calls remain possible and are instantiated at the
-        // same level).
-        assert(TData.level >= Data.level);
+        // Dominator rule (PolyLevels.md §6): only a marked region entry is a
+        // scheme and gets a fresh copy per call site.  An unmarked callee is a
+        // monotype shared with every caller at its home region, so the call
+        // edge must target the callee's own nodes; copying it here would give
+        // each call site a private type, which is the max-rule bug (a global
+        // callee was raised to its deepest caller's level and then copied).
+        // The historical mode instantiates every cross-generator callee.
+        const bool InstantiateCallee =
+            !DominatorLevels || TData.IsRegionEntry;
+        if (!DominatorLevels) {
+          assert(TData.level >= Data.level);
+        } else if (!TData.IsRegionEntry) {
+          // A monotype lives in the caller's region or in an ancestor region,
+          // never in a nested one (a nested function is reachable only through
+          // its marked entry, which would then dominate it).  A scheme has no
+          // level relation to the caller: a deep region may call a global
+          // scheme, and the instantiation below freshens it at the caller's
+          // level.
+          assert(TData.level <= Data.level);
+        }
         // Simple-sub creates all variables in a let RHS at lvl + 1 and stores
         // lvl as the polymorphic cutoff.  The target SCC has already been
         // constructed at that RHS level (TData.level), so its summary must
@@ -10157,12 +10539,15 @@ void MLsubRecovery::bottomUpPhase() {
         // unsigned underflow or a misleading cutoff conversion.
         static const bool InstantiationDiag =
             binarysub::env_flag("NOTDEC_DEFERRED_DIAG");
-        if (InstantiationDiag) {
-          std::string Label = "instantiate-before:" + F->getName().str();
-          binarysub::emit_type_graph_summary(Label.c_str());
+        SimpleType InsFunc = TargetFTy;
+        if (InstantiateCallee) {
+          if (InstantiationDiag) {
+            std::string Label = "instantiate-before:" + F->getName().str();
+            binarysub::emit_type_graph_summary(Label.c_str());
+          }
+          InsFunc = binarysub::instantiate_type_graph(
+              TargetFTy, TargetLevel, static_cast<int>(Data.level));
         }
-        auto InsFunc = binarysub::instantiate_type_graph(
-            TargetFTy, TargetLevel, static_cast<int>(Data.level));
         // Partial parameter polymorphism.  The function is still instantiated
         // as a whole and the call constraint stays untouched; for the positions
         // the function declared monomorphic we additionally tie the per-call
@@ -10176,131 +10561,139 @@ void MLsubRecovery::bottomUpPhase() {
         // formal parameter, and the callee's result is a subtype of the call's
         // result, so argument positions link copy <: shared and the return
         // links shared <: copy.
-        if (auto Positions = resolvePolymorphicPositionSpec(*F);
-            !Positions.empty()) {
-          const binarysub::TFunction *InsFn =
-              findStructuralFunctionType(InsFunc);
-          const binarysub::TFunction *OrigFn =
-              findStructuralFunctionType(TargetFTy);
-          const binarysub::TFunction *ActualFn =
-              findStructuralFunctionType(Ent.second);
-          const bool Diag = binarysub::env_flag("NOTDEC_POLY_MONO_DIAG");
-          unsigned Linked = 0;
-          if (InsFn != nullptr && OrigFn != nullptr) {
-            for (unsigned ArgIndex : Positions.MonomorphicArgs) {
-              if (ArgIndex >= InsFn->args.size() ||
-                  ArgIndex >= OrigFn->args.size()) {
-                continue;
-              }
-              SimpleType Shared = sharedPositionType(
-                  *F, ArgIndex, OrigFn->args[ArgIndex], /*IsReturn=*/false);
-              if (Diag) {
-                auto *SV = Shared ? Shared->getAsVariableState() : nullptr;
-                llvm::errs() << "[poly-mono-node] shared=" << Shared.get()
-                             << " level=" << (SV ? SV->level : -1)
-                             << " lowers=" << (SV ? SV->lowerBounds.size() : 0)
-                             << " uppers=" << (SV ? SV->upperBounds.size() : 0)
-                             << " data_gen=" << static_cast<const void *>(Data.Generator.get())
-                             << " level0_gen=" << static_cast<const void *>(LevelZeroGen)
-                             << " same_gen=" << (Data.Generator.get() == LevelZeroGen)
-                             << "\n";
-                if (SV != nullptr) {
-                  for (const auto &UB : SV->upperBounds) {
-                    llvm::errs() << "    upper bound: "
-                                 << (UB ? binarysub::debug_string(UB) : "<null>")
-                                 << "\n";
+        if (InstantiateCallee) {
+          if (auto Positions = resolvePolymorphicPositionSpec(*F);
+              !Positions.empty()) {
+            const binarysub::TFunction *InsFn =
+                findStructuralFunctionType(InsFunc);
+            const binarysub::TFunction *OrigFn =
+                findStructuralFunctionType(TargetFTy);
+            const binarysub::TFunction *ActualFn =
+                findStructuralFunctionType(Ent.second);
+            const bool Diag = binarysub::env_flag("NOTDEC_POLY_MONO_DIAG");
+            unsigned Linked = 0;
+            if (InsFn != nullptr && OrigFn != nullptr) {
+              for (unsigned ArgIndex : Positions.MonomorphicArgs) {
+                if (ArgIndex >= InsFn->args.size() ||
+                    ArgIndex >= OrigFn->args.size()) {
+                  continue;
+                }
+                SimpleType Shared = sharedPositionType(
+                    *F, ArgIndex, OrigFn->args[ArgIndex], /*IsReturn=*/false);
+                if (Diag) {
+                  auto *SV = Shared ? Shared->getAsVariableState() : nullptr;
+                  llvm::errs()
+                      << "[poly-mono-node] shared=" << Shared.get()
+                      << " level=" << (SV ? SV->level : -1)
+                      << " lowers=" << (SV ? SV->lowerBounds.size() : 0)
+                      << " uppers=" << (SV ? SV->upperBounds.size() : 0)
+                      << " data_gen="
+                      << static_cast<const void *>(Data.Generator.get())
+                      << " level0_gen="
+                      << static_cast<const void *>(LevelZeroGen)
+                      << " same_gen=" << (Data.Generator.get() == LevelZeroGen)
+                      << "\n";
+                  if (SV != nullptr) {
+                    for (const auto &UB : SV->upperBounds) {
+                      llvm::errs()
+                          << "    upper bound: "
+                          << (UB ? binarysub::debug_string(UB) : "<null>")
+                          << "\n";
+                    }
                   }
                 }
+                // "Same function" in the struct-pointer merge policy means the
+                // two variables are owned by ONE llvm::Function
+                // (shouldMergeSameFunctionStructPtrSubtype ->
+                // getVariableOwningFunction -> Var->externalHandle).  The
+                // shared node is born from the callee's formal, so leaving its
+                // handle to the callee makes that policy refuse to merge it
+                // with the caller's other copies of the same C object -- which
+                // is the merge that carries the members no other call path of
+                // THIS function touches (obstack: chunk_size / alignment_mask /
+                // chunkfun are written by _obstack_begin_worker and read by
+                // call_chunkfun, but never read by _obstack_free).  Attach the
+                // call's actual operand first, so the extruded node counts as a
+                // node of the CALLER and the same-function struct-pointer merge
+                // can unify it with the caller's other views of the object.
+                // NOTE: attaching the caller's handle to the shared node and
+                // scanning the caller for same-object operands were tried here.
+                // The mechanism turned out to be wrong (the family's members
+                // come from the call-slot merges, not from getUnderlyingObject
+                // siblings), and with monomorphic annotations on the hash
+                // family they made cases balloon to gigabytes of RSS.  Removed.
+                // 实参 <= 形参: connect the ACTUAL argument of this call site
+                // (and the instantiated copy, as a fallback) to the one shared
+                // node, so all call sites feed the same type there.
+                if (ActualFn != nullptr && ArgIndex < ActualFn->args.size()) {
+                  // Only the call semantics direction (actual <: formal) may be
+                  // added here.
+                  //
+                  // NEVER add the reverse edge "shared <: actual".  It looks
+                  // harmless -- the shared node would pick up the call sites'
+                  // fields through the actual's upper bounds -- but it drags
+                  // every caller's whole type graph into the LEVEL-0 generator,
+                  // which is where the blow-up happens: measured on O0/chmod
+                  // with only "hash_find_entry args=0" annotated, adding that
+                  // edge turns a 4.1 s / 251 MB run into bad_alloc at 41 s
+                  // (nodes 1403 -> 292055, lower-bound edges 692 -> 5050473 in
+                  // a single step), and removing it makes the same run pass
+                  // again.  The fields the shared node needs do arrive without
+                  // it: with the edge gone,
+                  // "_obstack_free args=0" still yields the full 10-member
+                  // obstack record (O0/sort, 8.5 s, identical to the numbers
+                  // with it).
+                  Data.Generator->addSubtype(ActualFn->args[ArgIndex], Shared);
+                }
+                Data.Generator->addSubtype(InsFn->args[ArgIndex], Shared);
+                // Register the shared node in the LEVEL-0 generator (the
+                // monomorphic module scope, where every level-0 SCC is merged):
+                // that generator solves it at the very end and is also the one
+                // whose report entry the module assembly prefers.
+                if (auto *SharedGen = LevelZeroGen) {
+                  SharedGen->V2N.insert(
+                      getExtValuePtr(
+                          const_cast<llvm::Argument *>(F->getArg(ArgIndex)),
+                          nullptr),
+                      Shared);
+                }
+                ++Linked;
+                if (Diag) {
+                  llvm::errs() << "[poly-mono-link] " << F->getName() << " at "
+                               << Ent.first->getFunction()->getName()
+                               << " arg=" << ArgIndex << "\n";
+                }
               }
-              // "Same function" in the struct-pointer merge policy means the two
-              // variables are owned by ONE llvm::Function
-              // (shouldMergeSameFunctionStructPtrSubtype ->
-              // getVariableOwningFunction -> Var->externalHandle).  The shared
-              // node is born from the callee's formal, so leaving its handle to
-              // the callee makes that policy refuse to merge it with the
-              // caller's other copies of the same C object -- which is the merge
-              // that carries the members no other call path of THIS function
-              // touches (obstack: chunk_size / alignment_mask / chunkfun are
-              // written by _obstack_begin_worker and read by call_chunkfun, but
-              // never read by _obstack_free).  Attach the call's actual operand
-              // first, so the extruded node counts as a node of the CALLER and
-              // the same-function struct-pointer merge can unify it with the
-              // caller's other views of the object.
-              // NOTE: attaching the caller's handle to the shared node and
-              // scanning the caller for same-object operands were tried here.
-              // The mechanism turned out to be wrong (the family's members come
-              // from the call-slot merges, not from getUnderlyingObject
-              // siblings), and with monomorphic annotations on the hash family
-              // they made cases balloon to gigabytes of RSS.  Removed.
-              // 实参 <= 形参: connect the ACTUAL argument of this call site (and
-              // the instantiated copy, as a fallback) to the one shared node,
-              // so all call sites feed the same type there.
-              if (ActualFn != nullptr && ArgIndex < ActualFn->args.size()) {
-                // Only the call semantics direction (actual <: formal) may be
-                // added here.
-                //
-                // NEVER add the reverse edge "shared <: actual".  It looks
-                // harmless -- the shared node would pick up the call sites'
-                // fields through the actual's upper bounds -- but it drags every
-                // caller's whole type graph into the LEVEL-0 generator, which is
-                // where the blow-up happens: measured on O0/chmod with only
-                // "hash_find_entry args=0" annotated, adding that edge turns a
-                // 4.1 s / 251 MB run into bad_alloc at 41 s (nodes 1403 ->
-                // 292055, lower-bound edges 692 -> 5050473 in a single step),
-                // and removing it makes the same run pass again.  The fields the
-                // shared node needs do arrive without it: with the edge gone,
-                // "_obstack_free args=0" still yields the full 10-member obstack
-                // record (O0/sort, 8.5 s, identical to the numbers with it).
-                Data.Generator->addSubtype(ActualFn->args[ArgIndex], Shared);
-              }
-              Data.Generator->addSubtype(InsFn->args[ArgIndex], Shared);
-              // Register the shared node in the LEVEL-0 generator (the
-              // monomorphic module scope, where every level-0 SCC is merged):
-              // that generator solves it at the very end and is also the one
-              // whose report entry the module assembly prefers.
-              if (auto *SharedGen = LevelZeroGen) {
-                SharedGen->V2N.insert(
-                    getExtValuePtr(
-                        const_cast<llvm::Argument *>(F->getArg(ArgIndex)),
-                        nullptr),
-                    Shared);
-              }
-              ++Linked;
-              if (Diag) {
-                llvm::errs() << "[poly-mono-link] " << F->getName()
-                             << " at " << Ent.first->getFunction()->getName()
-                             << " arg=" << ArgIndex << "\n";
+              if (Positions.MonomorphicReturn && InsFn->result != nullptr &&
+                  OrigFn->result != nullptr) {
+                SimpleType Shared = sharedPositionType(
+                    *F, kMonomorphicReturnPosition, OrigFn->result,
+                    /*IsReturn=*/true);
+                // 返回值反过来: the callee's (shared) result is a subtype of
+                // the call's result.
+                Data.Generator->addSubtype(Shared, InsFn->result);
+                if (ActualFn != nullptr && ActualFn->result != nullptr) {
+                  Data.Generator->addSubtype(Shared, ActualFn->result);
+                }
+                if (auto *SharedGen = LevelZeroGen) {
+                  SharedGen->V2N.insert(
+                      ExtValuePtr{
+                          ReturnValue{const_cast<llvm::Function *>(F), 0}},
+                      Shared);
+                }
+                ++Linked;
               }
             }
-            if (Positions.MonomorphicReturn && InsFn->result != nullptr &&
-                OrigFn->result != nullptr) {
-              SimpleType Shared = sharedPositionType(
-                  *F, kMonomorphicReturnPosition, OrigFn->result,
-                  /*IsReturn=*/true);
-              // 返回值反过来: the callee's (shared) result is a subtype of the
-              // call's result.
-              Data.Generator->addSubtype(Shared, InsFn->result);
-              if (ActualFn != nullptr && ActualFn->result != nullptr) {
-                Data.Generator->addSubtype(Shared, ActualFn->result);
-              }
-              if (auto *SharedGen = LevelZeroGen) {
-                SharedGen->V2N.insert(
-                    ExtValuePtr{
-                        ReturnValue{const_cast<llvm::Function *>(F), 0}},
-                    Shared);
-              }
-              ++Linked;
+            if (Linked != 0 && Diag) {
+              llvm::errs() << "[poly-mono] " << F->getName() << " at "
+                           << Ent.first->getFunction()->getName() << " links "
+                           << Linked << " position(s) " << Positions.str()
+                           << "\n";
             }
-          }
-          if (Linked != 0 && Diag) {
-            llvm::errs() << "[poly-mono] " << F->getName() << " at "
-                         << Ent.first->getFunction()->getName() << " links "
-                         << Linked << " position(s) " << Positions.str()
-                         << "\n";
           }
         }
-        Data.Generator->deferCallConstraint(*Ent.first, *F, InsFunc,
-                                            Ent.second, InsFunc);
+        Data.Generator->deferCallConstraint(*Ent.first, *F, InsFunc, Ent.second,
+                                            InsFunc);
       }
     });
     ActiveBottomUpPostSummaryContext = true;
@@ -10333,7 +10726,7 @@ void MLsubRecovery::bottomUpPhase() {
       for (std::size_t I = 0; I < CurrentTiming.Phases.size(); ++I) {
         llvm::errs() << "[bottom-up-phase] stage=" << StageNames[I]
                      << " scc_index=" << Ind
-                     << " bottom_up_done=" << AG.AllSCCs.size() - Ind << "/"
+                     << " bottom_up_done=" << SolvedGroups << "/"
                      << AG.AllSCCs.size() << " functions=" << Data.SCCSet.size()
                      << " scc=" << llvm::StringRef(Data.SCCName).take_front(80);
         printBottomUpTimingFields(CurrentTiming.Phases[I]);
@@ -10342,7 +10735,7 @@ void MLsubRecovery::bottomUpPhase() {
       for (std::size_t I = 0; I < CurrentTiming.Subphases.size(); ++I) {
         llvm::errs() << "[bottom-up-subphase] stage=" << SubstageNames[I]
                      << " scc_index=" << Ind
-                     << " bottom_up_done=" << AG.AllSCCs.size() - Ind << "/"
+                     << " bottom_up_done=" << SolvedGroups << "/"
                      << AG.AllSCCs.size() << " functions=" << Data.SCCSet.size()
                      << " scc=" << llvm::StringRef(Data.SCCName).take_front(80);
         printBottomUpSubphaseTimingFields(CurrentTiming.Subphases[I]);
@@ -10356,14 +10749,14 @@ void MLsubRecovery::bottomUpPhase() {
         }
         llvm::errs() << "[bottom-up-post-summary-subphase] stage="
                      << SubstageNames[I] << " scc_index=" << Ind
-                     << " bottom_up_done=" << AG.AllSCCs.size() - Ind << "/"
+                     << " bottom_up_done=" << SolvedGroups << "/"
                      << AG.AllSCCs.size() << " functions=" << Data.SCCSet.size()
                      << " scc=" << llvm::StringRef(Data.SCCName).take_front(80);
         printBottomUpSubphaseTimingFields(Subphase);
         llvm::errs() << "\n";
       }
       llvm::errs() << "[bottom-up-scc-complete] scc_index=" << Ind
-                   << " bottom_up_done=" << AG.AllSCCs.size() - Ind << "/"
+                   << " bottom_up_done=" << SolvedGroups << "/"
                    << AG.AllSCCs.size() << " functions=" << Data.SCCSet.size()
                    << " values=" << G->V2N.size() << " scc="
                    << llvm::StringRef(Data.SCCName).take_front(80)
@@ -10400,6 +10793,7 @@ void MLsubRecovery::bottomUpPhase() {
       llvm::errs() << "\n";
     }
   }
+  writePolyCallEvidenceReport();
 }
 
 GenTypesTiming
@@ -11063,12 +11457,22 @@ void MLsubRecovery::solveAndLowerTypes() {
 void MLsubRecovery::prepareSCC(CallGraph &CG) {
   AG.CG = &CG;
   AG.AllSCCs.clear();
+  AG.SolveOrder.clear();
   AG.Func2SCCIndex.clear();
   AG.Callee2Callers.clear();
 
   auto PolyPolicy = loadPolyPolicyConfig();
   const auto &PolyFuncs = PolyPolicy.PolyFuncs;
   const auto &LevelOverrides = PolyPolicy.LevelOverrides;
+  // A polymorphic mark only has an effect at a call site.  Functions that are
+  // address-taken and never called directly (the call graph only sees the
+  // synthetic external-caller node) or that are unreachable have no call site
+  // in the lifted IR, so treating their SCC as a scheme boundary adds a copy
+  // and a generator split without changing any caller.  This opt-in filter
+  // drops such marks; the A/B on O0/chcon (2026-11-08) showed +1.8 pp F1 when
+  // the 13 uncalled hash-family entries were removed from a 17-function policy.
+  const bool RequireExternalCaller =
+      binarysub::env_flag("NOTDEC_POLY_REQUIRE_EXTERNAL_CALLER");
 
   // LLVM's CallGraph has synthetic external-caller and external-callee nodes.
   // The former conservatively reaches every address-taken function, while many
@@ -11193,6 +11597,13 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
     std::set<std::size_t> Preds;
     std::set<std::size_t> Succs;
     bool IsPolymorphic = false;
+    // Any caller outside this SCC (a real Function caller; the synthetic
+    // external-caller node is not counted).
+    bool HasExternalCaller = false;
+    // True when this SCC opens a generalization region: either it is marked,
+    // or a level_override forces it to stay at its own depth.  Only such SCCs
+    // are instantiated per call site; see PolyLevels.md §6/§8.
+    bool IsRegionEntry = false;
     unsigned int UserLevelLowerBound = 0;
     unsigned int Level = 0;
     std::size_t TopoPosition = 0;
@@ -11245,6 +11656,15 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
       }
       RawSCCs[CallerIndex].Succs.insert(CalleeIndex);
       RawSCCs[CalleeIndex].Preds.insert(CallerIndex);
+      RawSCCs[CalleeIndex].HasExternalCaller = true;
+    }
+  }
+
+  if (RequireExternalCaller) {
+    for (auto &Raw : RawSCCs) {
+      if (!Raw.HasExternalCaller) {
+        Raw.IsPolymorphic = false;
+      }
     }
   }
 
@@ -11275,31 +11695,112 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
   assert(TopoOrder.size() == RawSCCs.size() &&
          "SCC condensation graph must be a DAG");
 
-  // Phase 1: work on the original call-graph SCC DAG first. Levels are solved
-  // on raw SCCs before any same-level groups are merged.
-  // 两阶段识别"粘合剂" callee 并自动升层：
-  // Phase 1: work on the original call-graph SCC DAG first. Levels are solved
-  // on raw SCCs before any same-level groups are merged.
-  for (std::size_t RawIndex : TopoOrder) {
-    auto &Raw = RawSCCs[RawIndex];
-    unsigned int BaseLevel = 0;
-    for (std::size_t PredIndex : Raw.Preds) {
-      BaseLevel = std::max(BaseLevel, RawSCCs[PredIndex].Level);
+  // Default: the historical max rule, kept for reproducing the benchmark
+  // records produced before 2026-11-08.  NOTDEC_POLY_DOMINATOR_LEVELS=1
+  // selects the PolyLevels.md §6/§8 rule described below.
+  const bool DominatorLevels =
+      binarysub::env_flag("NOTDEC_POLY_DOMINATOR_LEVELS");
+  const std::size_t DomRoot = RawSCCs.size();
+
+  if (!DominatorLevels) {
+    // Historical rule: max over callers, +1 if marked.  It treats every
+    // unmarked callee as local to its deepest caller and makes every
+    // cross-generator call a summary boundary.
+    for (std::size_t RawIndex : TopoOrder) {
+      auto &Raw = RawSCCs[RawIndex];
+      unsigned int BaseLevel = 0;
+      for (std::size_t PredIndex : Raw.Preds) {
+        BaseLevel = std::max(BaseLevel, RawSCCs[PredIndex].Level);
+      }
+      if (Raw.IsPolymorphic) {
+        ++BaseLevel;
+      }
+      Raw.Level = std::max(BaseLevel, Raw.UserLevelLowerBound);
+      Raw.IsRegionEntry = Raw.IsPolymorphic;
     }
-    // Polymorphic SCCs force a summary boundary, so calls into them instantiate
-    // from one level below.
-    if (Raw.IsPolymorphic) {
-      ++BaseLevel;
-    }
-    Raw.Level = std::max(BaseLevel, Raw.UserLevelLowerBound);
   }
 
-  // Phase 2: collapse every same-level call region into one generator, but
-  // keep polymorphic SCCs as summary boundaries so they do not silently share
-  // variables with monomorphic same-level neighbors. Level 0 remains the
-  // monomorphic module scope, so globals can connect functions even when
-  // optimization removed call edges; all level-0 raw SCCs are therefore merged
-  // below even when disconnected.
+  // Phase 1: solve the levels on the SCC condensation DAG with the dominator
+  // rule of PolyLevels.md §6/§8:
+  //
+  //   L(f) = L(idom(f)) + [f marked]
+  //
+  // The call graph has no lexical nesting, so the dominator tree of the
+  // condensed call graph is the home-region approximation: a marked callee
+  // opens a region one level below its nearest dominator, and an unmarked
+  // callee stays at its dominator's level.  The previous max rule
+  // (max over callers, +1 if marked) put every unmarked callee at the depth of
+  // its deepest caller, which turns a global monotype into a per-call-site
+  // summary and makes level equality stand for "same scope" even though
+  // sibling regions share a level.
+  //
+  // The synthetic root is the module scope.  A source SCC (no caller) is
+  // dominated by it, so it sits at level 0 unless it is marked.
+  std::vector<std::size_t> Idom(RawSCCs.size(), DomRoot);
+  // Region index: the marked dominator that owns the SCC's type variables, or
+  // DomRoot for the module scope.  Two SCCs with the same level but different
+  // regions are siblings and must not share a generator.
+  std::vector<std::size_t> Region(RawSCCs.size(), DomRoot);
+  auto TopoPos = [&](std::size_t Index) -> std::int64_t {
+    if (Index == DomRoot) {
+      return -1;
+    }
+    return static_cast<std::int64_t>(RawSCCs[Index].TopoPosition);
+  };
+  auto IntersectDom = [&](std::size_t A, std::size_t B) {
+    while (A != B) {
+      while (TopoPos(A) > TopoPos(B)) {
+        A = Idom[A];
+      }
+      while (TopoPos(B) > TopoPos(A)) {
+        B = Idom[B];
+      }
+    }
+    return A;
+  };
+  if (DominatorLevels) {
+    for (std::size_t RawIndex : TopoOrder) {
+      auto &Raw = RawSCCs[RawIndex];
+      // TopoOrder is caller-before-callee, so every predecessor's idom is
+      // known.
+      std::size_t Dom = DomRoot;
+      if (!Raw.Preds.empty()) {
+        auto It = Raw.Preds.begin();
+        Dom = *It;
+        for (++It; It != Raw.Preds.end(); ++It) {
+          Dom = IntersectDom(*It, Dom);
+        }
+      }
+      Idom[RawIndex] = Dom;
+
+      const unsigned int DomLevel = Dom == DomRoot ? 0 : RawSCCs[Dom].Level;
+      unsigned int Level = DomLevel + (Raw.IsPolymorphic ? 1u : 0u);
+      if (Raw.UserLevelLowerBound > Level) {
+        // level_override is an explicit policy floor.  Keep a summary boundary
+        // there so the forced SCC is not silently shared with its callers.
+        Level = Raw.UserLevelLowerBound;
+        Raw.IsRegionEntry = true;
+      } else {
+        Raw.IsRegionEntry = Raw.IsPolymorphic;
+      }
+      Raw.Level = Level;
+      Region[RawIndex] = Raw.IsRegionEntry
+                             ? RawIndex
+                             : (Dom == DomRoot ? DomRoot : Region[Dom]);
+    }
+  } else {
+    for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
+      Region[RawIndex] = RawIndex;
+    }
+  }
+
+  // Phase 2: one generator per region, not per level.  A region is the marked
+  // dominator plus every unmarked SCC below it up to the next marked SCC, so
+  // an unmarked local is copied together with its marked entry while a global
+  // monotype is shared at the module scope.  Level 0 remains the monomorphic
+  // module scope, so globals can connect functions even when optimization
+  // removed call edges; all root-region SCCs are therefore merged below even
+  // when disconnected.
   std::vector<std::size_t> Parent(RawSCCs.size());
   for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
     Parent[RawIndex] = RawIndex;
@@ -11327,62 +11828,85 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
     }
     Parent[RHS] = LHS;
   };
-  // A polymorphic SCC is a summary boundary and normally stays in its own
-  // generator.  Exception: when it declares monomorphic positions, keeping the
-  // boundary would split the container object across generators, and the shared
-  // level-0 node created for those positions could never join the other views
-  // of the same object (its fields then never reach the callee's formal).
-  // Those SCCs -- and the whole level they sit on -- are therefore collapsed
-  // into one generator, exactly like level 0.
-  auto DeclaresMonomorphicPositions = [&](std::size_t RawIndex) {
-    for (auto *Node : RawSCCs[RawIndex].Nodes) {
-      auto *Fn = Node == nullptr ? nullptr : Node->getFunction();
-      if (Fn == nullptr || Fn->isDeclaration()) {
-        continue;
-      }
-      if (!resolvePolymorphicPositionSpec(*Fn).empty()) {
-        return true;
+  if (DominatorLevels) {
+    // One generator per region.  Unioning by level would merge sibling regions
+    // that happen to share a level; unioning by region keeps every marked
+    // entry and the unmarked SCCs it dominates in one generator, which is the
+    // unit the level rule copies when the entry is instantiated.
+    for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
+      if (Region[RawIndex] != DomRoot) {
+        Union(Region[RawIndex], RawIndex);
       }
     }
-    return false;
-  };
-  for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
-    for (std::size_t SuccIndex : RawSCCs[RawIndex].Succs) {
-      if (RawSCCs[RawIndex].Level != RawSCCs[SuccIndex].Level) {
+    std::optional<std::size_t> LevelZeroRoot;
+    for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
+      if (Region[RawIndex] != DomRoot) {
         continue;
       }
-      if (RawSCCs[RawIndex].IsPolymorphic || RawSCCs[SuccIndex].IsPolymorphic) {
-        const bool Allowed =
-            (RawSCCs[RawIndex].IsPolymorphic &&
-             DeclaresMonomorphicPositions(RawIndex)) ||
-            (RawSCCs[SuccIndex].IsPolymorphic &&
-             DeclaresMonomorphicPositions(SuccIndex));
-        if (!Allowed) {
+      if (!LevelZeroRoot) {
+        LevelZeroRoot = RawIndex;
+        continue;
+      }
+      Union(*LevelZeroRoot, RawIndex);
+    }
+    // NOTE: keeping the module scope as one generator is what lets globals
+    // connect functions even when optimization removed the call edge.  The
+    // earlier note that collapsing a whole *level* blows up on the hash family
+    // does not apply here: only the root region is collapsed, and the regions
+    // of the marked hash entry points stay separate.
+  } else {
+    // Historical grouping: union same-level neighbors of the call graph, keep
+    // polymorphic SCCs as boundaries, and merge the whole level 0.
+    auto DeclaresMonomorphicPositions = [&](std::size_t RawIndex) {
+      for (auto *Node : RawSCCs[RawIndex].Nodes) {
+        auto *Fn = Node == nullptr ? nullptr : Node->getFunction();
+        if (Fn == nullptr || Fn->isDeclaration()) {
           continue;
         }
+        if (!resolvePolymorphicPositionSpec(*Fn).empty()) {
+          return true;
+        }
       }
-      Union(RawIndex, SuccIndex);
+      return false;
+    };
+    for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
+      for (std::size_t SuccIndex : RawSCCs[RawIndex].Succs) {
+        if (RawSCCs[RawIndex].Level != RawSCCs[SuccIndex].Level) {
+          continue;
+        }
+        if (RawSCCs[RawIndex].IsPolymorphic ||
+            RawSCCs[SuccIndex].IsPolymorphic) {
+          const bool Allowed = (RawSCCs[RawIndex].IsPolymorphic &&
+                                DeclaresMonomorphicPositions(RawIndex)) ||
+                               (RawSCCs[SuccIndex].IsPolymorphic &&
+                                DeclaresMonomorphicPositions(SuccIndex));
+          if (!Allowed) {
+            continue;
+          }
+        }
+        Union(RawIndex, SuccIndex);
+      }
+    }
+    std::optional<std::size_t> LevelZeroRoot;
+    for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
+      if (RawSCCs[RawIndex].Level != 0) {
+        continue;
+      }
+      if (!LevelZeroRoot) {
+        LevelZeroRoot = RawIndex;
+        continue;
+      }
+      Union(*LevelZeroRoot, RawIndex);
     }
   }
-  std::optional<std::size_t> LevelZeroRoot;
-  for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
-    if (RawSCCs[RawIndex].Level != 0) {
-      continue;
-    }
-    if (!LevelZeroRoot) {
-      LevelZeroRoot = RawIndex;
-      continue;
-    }
-    Union(*LevelZeroRoot, RawIndex);
-  }
-  // NOTE: collapsing the whole level here was tried and blows up on the hash
-  // family (4 coreutils cases OOM-killed at 6-17 GB RSS each): one generator for
-  // a level with dozens of SCCs is far too large.  The edge based rule above
-  // already unions the polymorphic SCC with the same-level neighbours it
-  // actually calls, which is what the shared position needs.
 
   struct GroupInfo {
     std::size_t Root = 0;
+    // The marked SCC that owns this group's variables (DomRoot for the module
+    // scope).  The DSU root may be an unmarked member, so it cannot stand in
+    // for the region entry.
+    std::size_t RegionRoot = 0;
+    bool IsRegionEntry = false;
     unsigned int Level = 0;
     std::size_t FirstTopoPosition = 0;
   };
@@ -11399,24 +11923,43 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
 
   std::map<std::size_t, GroupInfo> GroupInfos;
   for (auto &[Root, Members] : Groups) {
-    (void)Members;
-    GroupInfos.emplace(Root, GroupInfo{
-        .Root = Root,
-        .Level = RawSCCs[Root].Level,
-        .FirstTopoPosition = FirstTopoPosition.at(Root),
-    });
+    bool GroupIsPolymorphic = false;
+    for (std::size_t RawIndex : Members) {
+      GroupIsPolymorphic |= RawSCCs[RawIndex].IsPolymorphic;
+    }
+    GroupInfos.emplace(
+        Root, GroupInfo{
+                  .Root = Root,
+                  .RegionRoot = Region[Root],
+                  .IsRegionEntry = DominatorLevels ? Region[Root] != DomRoot
+                                                   : GroupIsPolymorphic,
+                  .Level = RawSCCs[Root].Level,
+                  .FirstTopoPosition = FirstTopoPosition.at(Root),
+              });
   }
 
-  // A DSU group can contain raw SCCs from separated parts of the original
-  // topological order. Sorting only by its first member can therefore place a
-  // caller group after a callee group. Rebuild the order from the contracted
-  // call graph so bottomUpPhase() always sees every callee generator first.
-  std::map<std::size_t, std::set<std::size_t>> GroupSuccs;
-  std::map<std::size_t, std::size_t> GroupInDegree;
+  // Build the solve order from the two dependency kinds:
+  //   caller -> marked callee: the callee's scheme must be solved first, so
+  //   the caller can instantiate it;
+  //   caller -> unmarked callee: the caller must run first, because it adds
+  //   its call-site constraints to the shared monotype.
+  // Both kinds point from a higher level to a lower one, so this graph is
+  // acyclic.  A same-level scheme-to-scheme call is still ordered by Kahn.
+  std::map<std::size_t, std::set<std::size_t>> SolveSuccs;
+  std::map<std::size_t, std::size_t> SolveInDegree;
+  unsigned int MaxLevel = 0;
   for (const auto &[Root, Info] : GroupInfos) {
-    (void)Info;
-    GroupInDegree.emplace(Root, 0);
+    SolveInDegree.emplace(Root, 0);
+    MaxLevel = std::max(MaxLevel, Info.Level);
   }
+  auto AddSolveDep = [&](std::size_t Before, std::size_t After) {
+    if (Before == After) {
+      return;
+    }
+    if (SolveSuccs[Before].insert(After).second) {
+      ++SolveInDegree.at(After);
+    }
+  };
   for (std::size_t RawIndex = 0; RawIndex < RawSCCs.size(); ++RawIndex) {
     std::size_t Root = FindRoot(RawIndex);
     for (std::size_t SuccIndex : RawSCCs[RawIndex].Succs) {
@@ -11424,58 +11967,130 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
       if (Root == SuccRoot) {
         continue;
       }
-      // Equal-level edges between polymorphic SCCs and their monomorphic
-      // neighbors are kept (polymorphic SCCs are summary boundaries and are
-      // not contracted), so a remaining generator edge can be same-level too.
-      assert(RawSCCs[RawIndex].Level <= RawSCCs[SuccIndex].Level);
-      if (GroupSuccs[Root].insert(SuccRoot).second) {
-        ++GroupInDegree.at(SuccRoot);
+      // In the historical mode every callee is a summary boundary, so the
+      // callee is solved first.  In dominator mode an unmarked monotype
+      // accumulates its callers' constraints and is solved after them.
+      if (DominatorLevels && RawSCCs[SuccIndex].IsRegionEntry) {
+        AddSolveDep(SuccRoot, Root);
+      } else {
+        AddSolveDep(Root, SuccRoot);
       }
     }
   }
-
-  std::set<std::tuple<unsigned int, std::size_t, std::size_t>> ReadyGroups;
-  auto addReadyGroup = [&](std::size_t Root) {
-    const auto &Info = GroupInfos.at(Root);
-    ReadyGroups.emplace(Info.Level, Info.FirstTopoPosition, Root);
+  auto SolveKey = [&](std::size_t Root) {
+    const GroupInfo &Info = GroupInfos.at(Root);
+    if (DominatorLevels) {
+      // Deepest first.
+      return std::tuple<unsigned int, std::size_t, std::size_t>(
+          MaxLevel - Info.Level, Info.FirstTopoPosition, Root);
+    }
+    // Historical reverse-topological order: callers first, then reverse the
+    // completed list before solving.
+    return std::tuple<unsigned int, std::size_t, std::size_t>(
+        Info.Level, Info.FirstTopoPosition, Root);
   };
-  for (const auto &[Root, InDegree] : GroupInDegree) {
+  std::set<std::tuple<unsigned int, std::size_t, std::size_t>> ReadyGroups;
+  for (const auto &[Root, InDegree] : SolveInDegree) {
     if (InDegree == 0) {
-      addReadyGroup(Root);
+      ReadyGroups.insert(SolveKey(Root));
     }
   }
-
-  std::vector<GroupInfo> OrderedGroups;
-  OrderedGroups.reserve(Groups.size());
+  std::vector<std::size_t> SolveRoots;
+  SolveRoots.reserve(Groups.size());
   while (!ReadyGroups.empty()) {
     auto ReadyIt = ReadyGroups.begin();
     std::size_t Root = std::get<2>(*ReadyIt);
     ReadyGroups.erase(ReadyIt);
-    OrderedGroups.push_back(GroupInfos.at(Root));
-    for (std::size_t SuccRoot : GroupSuccs[Root]) {
-      auto &InDegree = GroupInDegree.at(SuccRoot);
+    SolveRoots.push_back(Root);
+    for (std::size_t SuccRoot : SolveSuccs[Root]) {
+      auto &InDegree = SolveInDegree.at(SuccRoot);
       assert(InDegree > 0);
       --InDegree;
       if (InDegree == 0) {
-        addReadyGroup(SuccRoot);
+        ReadyGroups.insert(SolveKey(SuccRoot));
       }
     }
   }
-  assert(OrderedGroups.size() == Groups.size() &&
-         "contracted SCC group graph must be a DAG");
+  if (SolveRoots.size() != Groups.size()) {
+    // A level_override can create an edge that points against the level order.
+    // Keep the recovery running with the remaining regions in level order.
+    llvm::errs()
+        << "Warning: polymorphic level dependency cycle; falling back to "
+           "region order for "
+        << (Groups.size() - SolveRoots.size()) << " region(s)\n";
+    std::set<std::size_t> Done(SolveRoots.begin(), SolveRoots.end());
+    std::vector<std::pair<unsigned int, std::size_t>> Rest;
+    for (const auto &[Root, Info] : GroupInfos) {
+      if (!Done.count(Root)) {
+        Rest.emplace_back(Info.Level, Root);
+      }
+    }
+    llvm::sort(Rest, [](const auto &A, const auto &B) {
+      return std::tie(A.first, A.second) < std::tie(B.first, B.second);
+    });
+    for (const auto &[Level, Root] : Rest) {
+      (void)Level;
+      SolveRoots.push_back(Root);
+    }
+  }
+
+  // Keep the Kahn order for AllSCCs in the historical mode (caller first).
+  std::vector<std::size_t> KahnOrder = SolveRoots;
+  if (!DominatorLevels) {
+    // Historical bottom-up iteration is the reverse of the caller-first order.
+    std::reverse(SolveRoots.begin(), SolveRoots.end());
+  }
+
+  // AllSCCs is kept shallow-first: solveAndLowerTypes() treats index 0 as the
+  // module scope (global memory objects), so the report/lowering order must
+  // stay root first.  bottomUpPhase() follows AG.SolveOrder instead.
+  std::vector<GroupInfo> OrderedGroups;
+  OrderedGroups.reserve(Groups.size());
+  if (DominatorLevels) {
+    for (const auto &[Root, Info] : GroupInfos) {
+      (void)Root;
+      OrderedGroups.push_back(Info);
+    }
+    llvm::sort(OrderedGroups, [](const GroupInfo &A, const GroupInfo &B) {
+      return std::tie(A.Level, A.FirstTopoPosition, A.Root) <
+             std::tie(B.Level, B.FirstTopoPosition, B.Root);
+    });
+  } else {
+    for (std::size_t Root : KahnOrder) {
+      OrderedGroups.push_back(GroupInfos.at(Root));
+    }
+  }
 
   std::vector<SCCData> &AllSCCs = AG.AllSCCs;
   std::map<CallGraphNode *, std::size_t> &Func2SCCIndex = AG.Func2SCCIndex;
   for (const auto &Group : OrderedGroups) {
     SCCData Data;
     Data.level = Group.Level;
+    Data.IsRegionEntry = Group.IsRegionEntry;
     for (std::size_t RawIndex : Groups.at(Group.Root)) {
       assert(RawSCCs[RawIndex].Level == Data.level);
+      if (DominatorLevels) {
+        assert(Region[RawIndex] == Group.RegionRoot);
+      }
       Data.Nodes.insert(Data.Nodes.end(), RawSCCs[RawIndex].Nodes.begin(),
                         RawSCCs[RawIndex].Nodes.end());
     }
     AllSCCs.push_back(Data);
   }
+
+  // AG.SolveOrder stores AllSCCs indices, but the dependency graph is keyed
+  // by DSU root.  Translate once the shallow-first array is built.
+  std::map<std::size_t, std::size_t> GroupRoot2Index;
+  for (std::size_t Index = 0; Index < OrderedGroups.size(); ++Index) {
+    GroupRoot2Index.emplace(OrderedGroups[Index].Root, Index);
+  }
+  AG.SolveOrder.clear();
+  AG.SolveOrder.reserve(SolveRoots.size());
+  for (std::size_t Root : SolveRoots) {
+    AG.SolveOrder.push_back(GroupRoot2Index.at(Root));
+  }
+  assert(AG.SolveOrder.size() == AllSCCs.size() &&
+         "every region must appear exactly once in the solve order");
 
   // 2. Calc name and SCCSet
   for (size_t SCCIndex = 0; SCCIndex < AllSCCs.size(); ++SCCIndex) {
@@ -11502,7 +12117,9 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
     // write the SCC index to file
     if (SCCsCatalog) {
       *SCCsCatalog << "SCC" << SCCIndex << "," << Name
-                   << " (level = " << Data.level << ")" << "\n";
+                   << " (level = " << Data.level
+                   << ", region_entry = " << (Data.IsRegionEntry ? 1 : 0)
+                   << ")" << "\n";
     }
   }
   // Keep the partition available when a large benchmark is stopped after
@@ -13777,11 +14394,9 @@ void ConstraintsGenerator::MLsubVisitor::visitLoadInst(LoadInst &I) {
   const bool CanaryAccess = isStackCanarySlotValue(Addr);
   if (!CanaryAccess) {
     cg.addConstantMemoryField(Addr);
-    ConstraintsGenerator::BoundOriginScope LoadOrigin(
-        cg, "load:" + toStableString(Addr) + "[" + std::to_string(BitSize) +
-                "]");
-    cg.addSubtype(PtrVal,
-                  ptrAccessCapability(RetVal, BitSize, /*Store=*/false));
+    cg.addAccessCapability(
+        PtrVal, ptrAccessCapability(RetVal, BitSize, /*Store=*/false),
+        "load:" + toStableString(Addr) + "[" + std::to_string(BitSize) + "]");
   }
 }
 
@@ -13826,11 +14441,9 @@ void ConstraintsGenerator::MLsubVisitor::visitStoreInst(StoreInst &I) {
   if (!CanaryAccess) {
     cg.recordStore(Addr, StoreVal, BitSize, &I);
     cg.addConstantMemoryField(Addr);
-    ConstraintsGenerator::BoundOriginScope StoreOrigin(
-        cg, "store:" + toStableString(Addr) + "[" + std::to_string(BitSize) +
-                "]");
-    cg.addSubtype(PtrVal,
-                  ptrAccessCapability(StoreVal, BitSize, /*Store=*/true));
+    cg.addAccessCapability(
+        PtrVal, ptrAccessCapability(StoreVal, BitSize, /*Store=*/true),
+        "store:" + toStableString(Addr) + "[" + std::to_string(BitSize) + "]");
   }
 }
 

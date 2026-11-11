@@ -76,6 +76,9 @@
 | `NOTDEC_DEFAULT_POLY` | 默认当作多态的函数名单 |
 | `NOTDEC_POLY_MONOMORPHIC` | 指定多态函数里要按单态处理的位置 |
 | `NOTDEC_POLY_MONO_DIAG` | 打印单态化的判定过程 |
+| `NOTDEC_POLY_DOMINATOR_LEVELS` | `=1` 用 `PolyLevels.md` 的 dominator 规则 `L(f)=L(idom(f))+[marked]` 计算 SCC level，并按 region 合并 generator；未设时保留历史的 max 规则（复现旧结果）。见 `microsub2/logs/20261108-237-*.md` |
+| `NOTDEC_POLY_CANDIDATE_REPORT` | 写每个 (函数, 参数/返回值) 的调用点类型 shape 报告；不设时若开了 `NOTDEC_LOG_DIR` 则写到 `poly-candidates.tsv`。只读诊断，不影响求解 |
+| `NOTDEC_POLY_REQUIRE_EXTERNAL_CALLER` | `=1` 时清掉没有外部 caller 的 SCC 的 marked 位（间接/不可达函数的标注在 lifted IR 里没有调用点，标记无效）。见 `microsub2/logs/20261108-238-*.md` |
 
 ## 摘要与签名
 

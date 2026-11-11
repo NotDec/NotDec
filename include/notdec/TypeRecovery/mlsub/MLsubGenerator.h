@@ -278,6 +278,9 @@ struct ConstraintsGenerator {
   std::shared_ptr<MergePolicyEval> MergeEval;
   bool EnableStructPtrLoadStoreMerge = false;
 
+  void addAccessCapability(SimpleType Addr, SimpleType Cap,
+                           llvm::StringRef Origin);
+
   // Pair of struct-pointer contents stored in the same pointer slot.  The
   // policy only merges targets after both already look like struct pointers, so
   // scalar pointers and byte buffers stay separate.
@@ -823,6 +826,17 @@ struct ConstraintsGenerator {
   }
 
   BottomUpTiming run();
+  // Optional diagnostic observer: receives the call site's actual function
+  // type (actual arguments and result) just before the call constraint is
+  // deferred.  Used by the polymorphic-candidate report; null in production.
+  std::function<void(llvm::Function &, const SimpleType &)> OnCallActuals;
+  // Create the function, argument and return nodes of this SCC without
+  // generating its body constraints.  bottomUpPhase() calls this for every
+  // generator first, so a caller can add a call constraint to an unmarked
+  // callee that lives in an ancestor region and is solved later.
+  void createFunctionNodes();
+  bool FunctionNodesCreated = false;
+  BottomUpPhaseTiming FunctionNodeTiming;
   GenTypesTiming genTypes(ast::HTypeContext &HCtx, unsigned PointerSizeBytes,
                           bool SolveGlobals,
                           ExtValueLabelCache *DebugLabelCache);
@@ -1614,6 +1628,14 @@ struct SCCData {
   std::set<llvm::Function *> SCCSet;
   std::shared_ptr<ConstraintsGenerator> Generator;
   unsigned int level = 0;
+  // Dominator mode (NOTDEC_POLY_DOMINATOR_LEVELS=1): a marked SCC starts a
+  // generalization region (PolyLevels.md §6/§8).  Its type is a scheme: every
+  // call site instantiates it, and the unmarked SCCs it dominates belong to
+  // the same region and are copied with it.  Other SCCs are monotypes: calls
+  // into them share their nodes and never copy the callee.  The historical
+  // max mode keeps IsPolymorphic as the flag and instantiates every
+  // cross-generator callee.
+  bool IsRegionEntry = false;
 
   void onIRChanged() { Generator.reset(); }
   // TODO disable copy constructor
@@ -1621,6 +1643,9 @@ struct SCCData {
 
 struct AllGraphs {
   std::vector<SCCData> AllSCCs;
+  // Indices into AllSCCs in the order bottomUpPhase() must solve them:
+  // scheme summaries before their callers, monotype callees after theirs.
+  std::vector<std::size_t> SolveOrder;
   std::map<llvm::CallGraphNode *, std::size_t> Func2SCCIndex;
   std::map<llvm::CallGraphNode *, std::set<llvm::CallGraphNode *>>
       Callee2Callers;
@@ -1693,6 +1718,17 @@ class MLsubRecovery {
     }
     return false;
   };
+
+  // Per-(callee, position) call-site type evidence for the polymorphic
+  // candidate report.  A position whose callers show more than one pointee
+  // shape is a candidate for marking.  Diagnostic only: nothing reads it back
+  // into the solver.
+  struct PolyCallEvidence {
+    std::set<std::string> Shapes;
+    std::size_t Calls = 0;
+  };
+  std::map<std::pair<const llvm::Function *, int>, PolyCallEvidence>
+      PolyCallEvidenceByPosition;
 
 public:
   struct OverrideTypeRecipe {
@@ -1797,6 +1833,9 @@ public:
   // 形成单独分析的SCC群。（按需复制多态函数）
   void prepareSCC(llvm::CallGraph &CG);
   void bottomUpPhase();
+  void recordPolyCallEvidence(llvm::Function &Target,
+                              const binarysub::SimpleType &ActualFunc);
+  void writePolyCallEvidenceReport() const;
   // Reserved for a future caller-to-callee constraint propagation pass. The
   // current MLsub pipeline has no top-down graph mutation yet, so this phase
   // intentionally remains an explicit no-op between bottom-up generation and
