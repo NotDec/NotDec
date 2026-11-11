@@ -6868,6 +6868,10 @@ static std::size_t applyTransactionalCallSlotMergePolicy(
     binarysub::emit_type_graph_summary("pre-policy");
     llvm::errs() << "[graph-size] v2n=" << CG.V2N.rev().size()
                  << " decisions=" << CG.CallSlotMergeDecisions.size() << "\n";
+    if (CG.AddressOffsetAtAccessOnly) {
+      llvm::errs() << "[access-only] call_args=" << CG.AccessOnlyCallArgs
+                   << "\n";
+    }
   }
   const bool MeasureSubphases =
       CG.ConstraintDiagEnabled && ActiveBottomUpTimingContext != nullptr;
@@ -14156,6 +14160,37 @@ bool ConstraintsGenerator::MLsubVisitor::handleIntrinsicCall(
   return false;
 }
 
+// An actual argument that is a computed field address, not a pointer value the
+// caller already holds: `inttoptr(add(base, const))`, a GEP, or a cast of one.
+// The access-only ablation passes a fresh placeholder to the callee for these
+// arguments, so the callee's requirements stay on its parameter and do not flow
+// back through the address value into the caller's field.
+static bool isComputedAddressValue(const ExtValuePtr &Val) {
+  const llvm::Value *V = ConstraintsGenerator::extValueAsValue(Val);
+  if (V == nullptr) {
+    return false;
+  }
+  if (auto *Gep = llvm::dyn_cast<llvm::GetElementPtrInst>(V)) {
+    return !Gep->hasAllZeroIndices();
+  }
+  auto *Cast = llvm::dyn_cast<llvm::CastInst>(V);
+  if (Cast == nullptr ||
+      !llvm::isa<llvm::IntToPtrInst, llvm::BitCastInst>(Cast)) {
+    return false;
+  }
+  // A pointer value produced from an integer address computation.  Only the
+  // casted value is a computed address; a raw integer add passed as a scalar
+  // argument must keep its value flow.
+  V = Cast->getOperand(0);
+  if (auto *Gep = llvm::dyn_cast<llvm::GetElementPtrInst>(V)) {
+    return !Gep->hasAllZeroIndices();
+  }
+  if (auto *BO = llvm::dyn_cast<llvm::BinaryOperator>(V)) {
+    return BO->getOpcode() == llvm::Instruction::Add;
+  }
+  return false;
+}
+
 void ConstraintsGenerator::MLsubVisitor::visitCallBase(CallBase &I) {
   auto Target = I.getCalledFunction();
   if (Target) {
@@ -14200,7 +14235,14 @@ void ConstraintsGenerator::MLsubVisitor::visitCallBase(CallBase &I) {
     }
     std::vector<SimpleType> Args;
     for (unsigned i = 0; i < I.arg_size(); ++i) {
-      auto ValVar = cg.getOrInsertNode(getExtValuePtr(I.getArgOperand(i), &I, i));
+      auto ArgVal = getExtValuePtr(I.getArgOperand(i), &I, i);
+      auto ValVar = cg.getOrInsertNode(ArgVal);
+      if (cg.AddressOffsetAtAccessOnly && isComputedAddressValue(ArgVal)) {
+        // The caller's field keeps its local requirements; the callee infers
+        // its parameter from its own body instead of from this address value.
+        ValVar = binarysub::make_variable(cg.lvl, cg.PointerSize);
+        ++cg.AccessOnlyCallArgs;
+      }
       Args.push_back(ValVar);
     }
     SimpleType Ret = nullptr;

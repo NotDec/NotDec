@@ -278,6 +278,14 @@ struct ConstraintsGenerator {
   std::shared_ptr<MergePolicyEval> MergeEval;
   bool EnableStructPtrLoadStoreMerge = false;
 
+  // Ablation switch NOTDEC_MEM_ACCESS_OFFSET_ONLY=1: a computed field address
+  // is not passed to a callee.  The callee infers its parameter from its own
+  // body, so the caller's field keeps only the requirements of accesses that
+  // happen at the caller.  The front end, S2, the merge policy, polymorphic
+  // markings, the read/write split, C-Store-Load, and the budgets are
+  // unchanged.  Unset keeps the default path untouched.
+  bool AddressOffsetAtAccessOnly = false;
+  std::uint64_t AccessOnlyCallArgs = 0;
   void addAccessCapability(SimpleType Addr, SimpleType Cap,
                            llvm::StringRef Origin);
 
@@ -716,6 +724,8 @@ struct ConstraintsGenerator {
         OpaqueBodies(std::move(OpaqueBodies)) {
     PG.TraceStream = TraceStream;
     configurePNDiffCallbacks();
+    AddressOffsetAtAccessOnly =
+        binarysub::env_flag("NOTDEC_MEM_ACCESS_OFFSET_ONLY");
     if (auto *Mode = std::getenv("NOTDEC_LOCAL_SUBTYPE_MERGE_MODE")) {
       if (std::strcmp(Mode, "pointer") == 0) {
         LocalSubtypeMode = LocalSubtypeMergeMode::Pointer;
