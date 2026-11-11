@@ -2,6 +2,7 @@
   "version": 1,
   "functions": {
     "__assert_fail": {
+      "arity": 4,
       "ret": null,
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -17,6 +18,7 @@
       ]
     },
     "access": {
+      "arity": 2,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -29,6 +31,7 @@
       ]
     },
     "atoi": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -39,6 +42,7 @@
       ]
     },
     "atol": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -49,6 +53,7 @@
       ]
     },
     "calloc": {
+      "arity": 2,
       "is_polymorphic": true,
       "pndiff": [
         { "target": { "kind": "ret" }, "state": "ptr" },
@@ -57,6 +62,7 @@
       ]
     },
     "close": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 }
@@ -67,6 +73,7 @@
       ]
     },
     "closedir": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } }
@@ -77,6 +84,7 @@
       ]
     },
     "exit": {
+      "arity": 1,
       "ret": null,
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 }
@@ -86,6 +94,7 @@
       ]
     },
     "fclose": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } }
@@ -96,6 +105,7 @@
       ]
     },
     "fdopen": {
+      "arity": 2,
       "ret": { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 },
@@ -108,6 +118,7 @@
       ]
     },
     "fflush": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } }
@@ -118,6 +129,7 @@
       ]
     },
     "fgets": {
+      "arity": 3,
       "ret": { "kind": "ref", "id": 0 },
       "args": [
         { "kind": "var", "id": 0, "bits": 32 },
@@ -139,6 +151,7 @@
       ]
     },
     "fopen": {
+      "arity": 2,
       "ret": { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -151,6 +164,7 @@
       ]
     },
     "fprintf": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
@@ -164,6 +178,7 @@
       ]
     },
     "fputs": {
+      "arity": 2,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -176,6 +191,7 @@
       ]
     },
     "fread": {
+      "arity": 4,
       "ret": { "kind": "primitive", "name": "uint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "uint", "bits": 8 }, "store": { "kind": "primitive", "name": "uint", "bits": 8 } },
@@ -192,6 +208,7 @@
       ]
     },
     "fseek": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
@@ -206,12 +223,14 @@
       ]
     },
     "free": {
+      "arity": 1,
       "is_polymorphic": true,
       "pndiff": [
         { "target": { "kind": "arg", "index": 0 }, "state": "ptr" }
       ]
     },
     "getenv": {
+      "arity": 1,
       "ret": { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -222,6 +241,7 @@
       ]
     },
     "getopt": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 },
@@ -239,6 +259,7 @@
       ]
     },
     "getpid": {
+      "arity": 0,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [],
       "pndiff": [
@@ -246,6 +267,7 @@
       ]
     },
     "lseek": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 64 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 },
@@ -260,6 +282,7 @@
       ]
     },
     "malloc": {
+      "arity": 1,
       "is_polymorphic": true,
       "pndiff": [
         { "target": { "kind": "ret" }, "state": "ptr" },
@@ -268,6 +291,7 @@
     },
     "memcpy": {
       "is_polymorphic": true,
+      "arity": 3,
       "constraints": [
         {
           "kind": "subtype",
@@ -283,6 +307,7 @@
       ]
     },
     "ntohl": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "uint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "uint", "bits": 32 }
@@ -293,6 +318,7 @@
       ]
     },
     "open": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -307,6 +333,7 @@
       ]
     },
     "opendir": {
+      "arity": 1,
       "ret": { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -317,6 +344,7 @@
       ]
     },
     "perror": {
+      "arity": 1,
       "ret": null,
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -326,6 +354,7 @@
       ]
     },
     "printf": {
+      "arity": 2,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -337,6 +366,7 @@
       ]
     },
     "putc": {
+      "arity": 2,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 },
@@ -349,6 +379,7 @@
       ]
     },
     "qsort": {
+      "arity": 4,
       "ret": null,
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "uint", "bits": 8 }, "store": { "kind": "primitive", "name": "uint", "bits": 8 } },
@@ -364,6 +395,7 @@
       ]
     },
     "random": {
+      "arity": 0,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [],
       "pndiff": [
@@ -371,6 +403,7 @@
       ]
     },
     "read": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 },
@@ -385,6 +418,7 @@
       ]
     },
     "readdir": {
+      "arity": 1,
       "ret": { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } }
@@ -395,6 +429,7 @@
       ]
     },
     "realloc": {
+      "arity": 2,
       "is_polymorphic": true,
       "ret": { "kind": "ref", "id": 0 },
       "args": [
@@ -415,6 +450,7 @@
       ]
     },
     "regcomp": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
@@ -429,6 +465,7 @@
       ]
     },
     "regexec": {
+      "arity": 5,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } },
@@ -447,6 +484,7 @@
       ]
     },
     "regfree": {
+      "arity": 1,
       "ret": null,
       "args": [
         { "kind": "ptr", "load": { "kind": "record", "fields": [] }, "store": { "kind": "record", "fields": [] } }
@@ -456,6 +494,7 @@
       ]
     },
     "setlocale": {
+      "arity": 2,
       "ret": { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 },
@@ -468,6 +507,7 @@
       ]
     },
     "sleep": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "uint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "uint", "bits": 32 }
@@ -478,6 +518,7 @@
       ]
     },
     "snprintf": {
+      "arity": 4,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -493,6 +534,7 @@
       ]
     },
     "srandom": {
+      "arity": 1,
       "ret": null,
       "args": [
         { "kind": "primitive", "name": "uint", "bits": 32 }
@@ -502,6 +544,7 @@
       ]
     },
     "stat": {
+      "arity": 2,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -514,6 +557,7 @@
       ]
     },
     "strchr": {
+      "arity": 2,
       "ret": { "kind": "ref", "id": 0 },
       "args": [
         { "kind": "var", "id": 0, "bits": 32 },
@@ -533,6 +577,7 @@
       ]
     },
     "strcmp": {
+      "arity": 2,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -545,6 +590,7 @@
       ]
     },
     "strdup": {
+      "arity": 1,
       "ret": { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -555,6 +601,7 @@
       ]
     },
     "strlen": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "uint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } }
@@ -565,6 +612,7 @@
       ]
     },
     "strncmp": {
+      "arity": 3,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "char", "bits": 8 }, "store": { "kind": "primitive", "name": "char", "bits": 8 } },
@@ -579,6 +627,7 @@
       ]
     },
     "strncpy": {
+      "arity": 3,
       "ret": { "kind": "ref", "id": 0 },
       "args": [
         { "kind": "var", "id": 0, "bits": 32 },
@@ -605,6 +654,7 @@
       ]
     },
     "strrchr": {
+      "arity": 2,
       "ret": { "kind": "ref", "id": 0 },
       "args": [
         { "kind": "var", "id": 0, "bits": 32 },
@@ -624,6 +674,7 @@
       ]
     },
     "time": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 64 },
       "args": [
         { "kind": "ptr", "load": { "kind": "primitive", "name": "sint", "bits": 64 }, "store": { "kind": "primitive", "name": "sint", "bits": 64 } }
@@ -634,6 +685,7 @@
       ]
     },
     "tolower": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 }
@@ -644,6 +696,7 @@
       ]
     },
     "toupper": {
+      "arity": 1,
       "ret": { "kind": "primitive", "name": "sint", "bits": 32 },
       "args": [
         { "kind": "primitive", "name": "sint", "bits": 32 }
