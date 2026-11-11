@@ -8665,6 +8665,23 @@ bool ConstraintsGenerator::isAccessedType(SimpleType Ty) const {
   return AccessedTypeNodes.count(binarysub::resolve_variable(Ty).get()) != 0;
 }
 
+void ConstraintsGenerator::recordCallArgAddress(ExtValuePtr Arg) {
+  if (!CallArgOffsetCut) {
+    return;
+  }
+  CallArgAddresses.insert(Arg);
+  if (auto Ty = getNodeOrNull(Arg)) {
+    CallArgTypeNodes.insert(binarysub::resolve_variable(Ty).get());
+  }
+}
+
+bool ConstraintsGenerator::isCallArgType(SimpleType Ty) const {
+  if (!Ty) {
+    return false;
+  }
+  return CallArgTypeNodes.count(binarysub::resolve_variable(Ty).get()) != 0;
+}
+
 ExtValuePtr
 ConstraintsGenerator::resolveDeferredAlias(ExtValuePtr Addr) const {
   // Casts and all-zero GEPs denote the same address.  Follow the alias chain
@@ -8709,7 +8726,57 @@ void ConstraintsGenerator::emitDeferredPtrAdd(const DeferredPtrAdd &Entry) {
 }
 
 void ConstraintsGenerator::materializeDeferredPtrAdds() {
-  if (!AccessOnlyOffsets) {
+  if (!AccessOnlyOffsets && !CallArgOffsetCut) {
+    return;
+  }
+
+  if (CallArgOffsetCut) {
+    // Mark the relations on an access path first: a call argument that is not
+    // directly accessed still needs its base relation when a descendant
+    // address is accessed (q = p + 8; r = q + 4; load(r)).
+    std::set<ExtValuePtr> Needed;
+    std::vector<ExtValuePtr> Work;
+    for (const auto &Addr : AccessedAddresses) {
+      Work.push_back(resolveDeferredAlias(Addr));
+    }
+    std::set<ExtValuePtr> Visited;
+    for (std::size_t I = 0; I < Work.size(); ++I) {
+      auto Current = Work[I];
+      if (!Visited.insert(Current).second) {
+        continue;
+      }
+      Needed.insert(Current);
+      auto It = DeferredPtrAdds.find(Current);
+      if (It == DeferredPtrAdds.end()) {
+        continue;
+      }
+      for (const auto &Entry : It->second) {
+        Work.push_back(resolveDeferredAlias(Entry.Base));
+      }
+    }
+
+    // Keep every relation except the one for a computed address that is only
+    // passed to a callee.  Local loop, phi, and copy relations stay, so the
+    // merge and layout evidence outside the cross-call pattern is unchanged.
+    for (const auto &[Result, Entries] : DeferredPtrAdds) {
+      auto ResolvedResult = resolveDeferredAlias(Result);
+      auto ResultNode = getOrInsertNode(Result);
+      const bool Accessed = isAccessedType(ResultNode);
+      const bool CallArg = isCallArgType(ResultNode);
+      const bool OnAccessPath = Needed.count(ResolvedResult) != 0;
+      for (const auto &Entry : Entries) {
+        if (CallArg && !Accessed && !OnAccessPath) {
+          ++SuppressedPtrAddCount;
+          continue;
+        }
+        emitDeferredPtrAdd(Entry);
+      }
+    }
+    if (DeferredPtrAddCount != 0) {
+      llvm::errs() << "[call-arg-cut] deferred=" << DeferredPtrAddCount
+                   << " materialized=" << MaterializedPtrAddCount
+                   << " suppressed=" << SuppressedPtrAddCount << "\n";
+    }
     return;
   }
 
@@ -14359,6 +14426,7 @@ void ConstraintsGenerator::MLsubVisitor::visitCallBase(CallBase &I) {
     for (unsigned i = 0; i < I.arg_size(); ++i) {
       auto ArgVal = getExtValuePtr(I.getArgOperand(i), &I, i);
       auto ValVar = cg.getOrInsertNode(ArgVal);
+      cg.recordCallArgAddress(ArgVal);
       if (cg.AddressOffsetAtAccessOnly && isComputedAddressValue(ArgVal)) {
         // The caller's field keeps its local requirements; the callee infers
         // its parameter from its own body instead of from this address value.

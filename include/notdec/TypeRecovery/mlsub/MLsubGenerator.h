@@ -299,6 +299,13 @@ struct ConstraintsGenerator {
   // polymorphic markings, the read/write split, C-Store-Load, and the budgets
   // are unchanged.  Unset keeps the default path untouched.
   bool AccessOnlyOffsets = false;
+  // Narrower arm: keep every relation except the one for a computed address
+  // that is only passed to a callee.  The full arm above drops the relation
+  // for every address that is not used by a local load/store; this arm keeps
+  // local loop/phi/copy relations and suppresses only call-argument addresses
+  // that no local access reaches.  It isolates the cross-call pattern in
+  // Figure 1(a) without changing unrelated layout evidence.
+  bool CallArgOffsetCut = false;
   struct DeferredPtrAdd {
     ExtValuePtr Base;
     ExtValuePtr Result;
@@ -319,15 +326,20 @@ struct ConstraintsGenerator {
   // ptr-add after the access was visited, so setAsPtrAdd also materializes
   // immediately when the result already resolves to one of these nodes.
   std::set<const binarysub::TypeNode *> AccessedTypeNodes;
+  std::set<ExtValuePtr> CallArgAddresses;
+  std::set<const binarysub::TypeNode *> CallArgTypeNodes;
   std::set<std::pair<ExtValuePtr, std::string>> EmittedPtrAdds;
   std::uint64_t DeferredPtrAddCount = 0;
   std::uint64_t MaterializedPtrAddCount = 0;
+  std::uint64_t SuppressedPtrAddCount = 0;
   std::uint64_t AccessedDeferredCount = 0;
   std::uint64_t AccessedOtherCount = 0;
   void recordAccessAddress(ExtValuePtr Addr);
+  void recordCallArgAddress(ExtValuePtr Arg);
   void materializeDeferredPtrAdds();
   ExtValuePtr resolveDeferredAlias(ExtValuePtr Addr) const;
   bool isAccessedType(SimpleType Ty) const;
+  bool isCallArgType(SimpleType Ty) const;
   void emitDeferredPtrAdd(const DeferredPtrAdd &Entry);
 
   // Pair of struct-pointer contents stored in the same pointer slot.  The
@@ -768,6 +780,7 @@ struct ConstraintsGenerator {
     AddressOffsetAtAccessOnly =
         binarysub::env_flag("NOTDEC_MEM_ACCESS_OFFSET_ONLY");
     AccessOnlyOffsets = binarysub::env_flag("NOTDEC_ACCESS_ONLY_OFFSETS");
+    CallArgOffsetCut = binarysub::env_flag("NOTDEC_CALL_ARG_OFFSET_CUT");
     if (auto *Mode = std::getenv("NOTDEC_LOCAL_SUBTYPE_MERGE_MODE")) {
       if (std::strcmp(Mode, "pointer") == 0) {
         LocalSubtypeMode = LocalSubtypeMergeMode::Pointer;
@@ -1559,7 +1572,7 @@ struct ConstraintsGenerator {
     if (isStackCanarySlotValue(result)) {
       return;
     }
-    if (AccessOnlyOffsets) {
+    if (AccessOnlyOffsets || CallArgOffsetCut) {
       // The relation is evidence for a field only if some access consumes this
       // exact address value.  Record it now and let the load/store path
       // materialize it; PNDiff only reports ptr-adds during PG.solve(), so the
