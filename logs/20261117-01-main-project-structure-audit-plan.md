@@ -45,7 +45,7 @@
 | `src/TypeRecovery/mlsub/MLsubGraph.h` | 32 | 只定义 `ConstraintGraph`，全仓库唯一使用点是 `MLsubGenerator.h:224` 的注释 `// ConstraintGraph CG;` |
 | `src/TypeRecovery/mlsub/Schema.h` | 103 | 全仓库没有任何 `#include` |
 | `src/TypeRecovery/mlsub/TypeBuilder.h` | 6 | 只 `#include "binarysub/TypeBuilder.h"` 的转发头 |
-| `src/Utils/RangeUtils.cpp` + `include/notdec/Utils/RangeUtils.h` | 819 + 95 | 不在构建清单；无任何引用，retyped 时代遗留 |
+| `src/Utils/RangeUtils.cpp` + `include/notdec/Utils/RangeUtils.h` | 819 + 95 | 不在构建清单；无任何引用，retypd 时代遗留 |
 | `include/notdec/Utils/CallGraphDotInfo.h` | 200 | `MLsubGenerator.cpp:7` 只 include，`CallGraphDOTInfo` 无使用 |
 | `include/notdec/Utils/AllSCCIterator.h` + `SingleNodeSCCIterator.h` | 227 | 只被 `MLsubGenerator.cpp:21` include，`SingleNodeSCCIterator` 无使用 |
 | `src/Utils/Utils.cpp` | 40 | `getFuncSetName`/`equal`/`toString(clang::QualType)` 均无调用；唯一的 clang AST 依赖来自最后一个函数 |
@@ -195,7 +195,7 @@ tools/retypd-provider/              # 原 src/Passes/notdec_retypd_provider
 
 每批一个（或一组）提交，批内不夹带行为改动；每批结束后跑 §9 的验证。
 
-- **A 死代码清理**（零行为风险）：删除 §2 表中的文件/符号；`Utils.cpp` 删除后
+- **A 死代码清理**（已完成：`6e4b67d1`）：删除 §2 表中的文件/符号；`Utils.cpp` 删除后
   `Utils.h` 里对应声明一起删；`PassManager.cpp` 删 tutorial pass 与 `find_special_gv`；
   `StackAlloca.h` 删注释块；`DecompilerContext` 删 `builder`/`namedValues`；
   Python provider 移到 `tools/`。净减约 1.8k 行。
@@ -251,9 +251,59 @@ E 依赖 D 的最终路径；F 收尾。E 批最大，必要时再拆成 E1（ml
 - 基线是红的（§1），不能以“全绿”作为验收；等价性以产物 diff 为准。
 - 若某批验证发现产物差异，先回退该批提交再定位，不在工作区留半成品。
 
-## 11 待确认（实现前）
+## 11 决策记录
 
-1. 是否按 A→F 全部分批推进，还是先做 A+B（死代码 + 去重）再决定后续。
-2. 目录方案是否按 §7（`solidity-patterns/` 拆成 `abi/storage/guard/entry/support`、
-   `LowTy` 命名空间从 `retypd` 改为 `notdec`、Python provider 移出 `src/`）。
-3. 基线里 9 个失败测试是否要在本次范围外另开一个任务处理（本计划默认不动它们）。
+1. 用户确认按 A→F 全部分批推进（2026-11-17）。
+2. 用户确认 §7 目录方案：`solidity-patterns/` 拆成 `abi/storage/guard/entry/support`，
+   `LowTy` 命名空间从 `retypd` 改为 `notdec`，Python provider 移出 `src/`。
+3. 基线里 9 个失败测试不在本次范围，本计划不动它们。
+
+## 12 实现日志
+
+### A 死代码清理（`6e4b67d1`）
+
+实现：
+
+- 删除未进入构建或无人引用的源文件：`src/Passes/Global.cpp`（使用 LLVM 15 起已删除的
+  `getPointerElementType()`）、`src/Passes/FunctionRenamer.cpp`、
+  `src/TypeRecovery/mlsub/MLsubGraph.cpp`、`src/Utils/RangeUtils.cpp`、`src/Utils/Utils.cpp`。
+- 删除孤儿头文件：`include/notdec/TypeRecovery/mlsub/{MLsubGraph,Schema,TypeBuilder}.h`、
+  `include/notdec/Utils/{RangeUtils,AllSCCIterator,SingleNodeSCCIterator}.h`。
+  `MLsubGenerator.h` 去掉 `MLsubGraph.h` include 与注释掉的 `ConstraintGraph`；
+  `MLsubGenerator.cpp` 改为直接 include `binarysub/TypeBuilder.h`。
+- `include/notdec/Utils/Utils.h` 只保留实际使用的 workdir/file/join/printModule 接口，
+  删除 `extern logLevel`、`is_size_t`/`assert_size_t`、`node_with_erase`、`DSULink`、
+  `emplace_atom`、`since`、`equal`、`getFuncSetName` 及对应 include。
+- `PassManager.cpp` 删除 llvm-tutor 的 `HelloWorld`/`HelloModule`、死函数
+  `find_special_gv`、`using MEM_NAME` 与 `notdec-wasm2llvm/utils.h` include；
+  `PassManager.h` 删除 `find_special_gv` 声明和 `DecompileConfig::SP/Mem` 字段。
+- `DecompilerContext.h` 删除未使用的 `IRBuilder`/`namedValues` 成员，并补上
+  `<memory>`/`<string>`/`<vector>`。
+- `StackAlloca.h` 删除整段注释掉的 `RangeSpliting`；`StackAlloca.cpp` 补 `<set>`。
+- `unittests/Retypd/TypeBuilderTest.cpp` 的 include 改为 `binarysub/TypeBuilder.h`。
+- `src/Passes/notdec_retypd_provider/` 移到 `tools/retypd-provider/`。
+
+与计划的偏差：
+
+- `include/notdec/Utils/CallGraphDotInfo.h` 在计划里标为死代码，实际
+  `MLsubGenerator.cpp:9158/9168` 用到了 `notdec::utils::CallGraphDOTInfo`（计划里的
+  grep 大小写写错导致漏检），因此保留；同时给 `MLsubGenerator.cpp` 补
+  `<llvm/Support/GraphWriter.h>`，`<llvm/IR/AssemblyAnnotationWriter.h>` 原本由
+  `MLsubGraph.h` 传递引入，现改为显式 include。
+- `MLsubGraph.h`/`Schema.h`/`TypeBuilder.h` 在 `include/notdec/TypeRecovery/mlsub/`
+  而不是 `src/`，删除时路径按实际位置。
+
+验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest --test-dir build -j4`：54 个测试中 9 个失败，与基线逐项相同
+  （#1/#4 sysy、#5 structuring-smoke、#9 sailr-bench2-migration、#44 Retypd、
+  #48 EVM patterns、#51/#52/#53 type recovery）。
+- 产物等价：`/tmp/base-artifacts` 与 `build/test/artifacts` 用
+  `verify-artifacts.py` 比较，643 个稳定产物逐字节相同。
+- 新发现：`notdec.lifting.wasm` 的 `ImportantHTypes.txt` 每次运行会因匿名 record
+  编号/顺序不同而不稳定（指针键容器决定发射顺序），同一二进制连续跑两遍也不相等；
+  `ValueTypes.txt`/`ValueHTypes.txt`/`VarOrigins.txt`/`*.ll` 稳定。等价性比较因此对这些
+  文件做 record id 规范化（迭代哈希指纹 + block 排序）后再比，脚本见
+  `/tmp/verify-artifacts.py` 与 `/tmp/normalize_htypes.py`（后续可移到 `scripts/`）。
+
