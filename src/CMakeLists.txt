@@ -1,5 +1,5 @@
 
-# Lean EVM pattern helpers used by both the EVM passes and MLsubGenerator.
+# Lean EVM pattern helpers used by both the EVM passes and the mlsub recovery.
 # Kept separate so the type-recovery library can link them without pulling in
 # the Solidity backend or Clang tooling.
 add_library(notdec-evm-pattern-utils STATIC
@@ -34,7 +34,10 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/AllocatorBoundaryAnalysis.cpp
 	TypeRecovery/mlsub/PolymorphicMarking.cpp
 	TypeRecovery/mlsub/MergePolicyEval.cpp
-	TypeRecovery/mlsub/MLsubGenerator.cpp
+	TypeRecovery/mlsub/MLsubSupport.cpp
+	TypeRecovery/mlsub/ConstraintsGenerator.cpp
+	TypeRecovery/mlsub/MLsubRecovery.cpp
+	TypeRecovery/mlsub/MLsubVisitor.cpp
 	TypeRecovery/mlsub/MLsubCheckpoint.cpp
 	Utils/WorkDir.cpp
 )

@@ -23,7 +23,7 @@ namespace {
 
 // Several tests assert on ConstraintsGenerator::CallSlotMergeDecisions, which
 // is only filled when a work dir is known or NOTDEC_CALL_SLOT_DECISIONS is set
-// (MLsubGenerator.cpp, callSlotDecisionLoggingEnabled).  Set the flag before
+// (MLsubSupport.cpp, callSlotDecisionLoggingEnabled).  Set the flag before
 // main so the accessor's cached answer is true; recording does not change the
 // merge behaviour, it only keeps the per-slot snapshots.
 [[maybe_unused]] const bool kSlotDecisionLoggingEnabled = [] {

@@ -84,7 +84,7 @@ struct PolymorphicPositionSpec {
 
 // The metadata is written by PolymorphicMarkingPass (from the policy file, the
 // annotation or the NOTDEC_POLY_MONOMORPHIC override) and read by the summary
-// instantiation in MLsubGenerator.
+// instantiation in ConstraintsGenerator.
 inline std::optional<PolymorphicPositionSpec>
 getPolymorphicPositionSpec(const llvm::Function &F) {
   const llvm::MDNode *MD = F.getMetadata(KIND_MLSUB_MONOMORPHIC_POSITIONS);
