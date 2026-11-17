@@ -1,6 +1,7 @@
 #ifndef _NOTDEC_PASSES_EVM_SOLIDITY_PATTERNS_H_
 #define _NOTDEC_PASSES_EVM_SOLIDITY_PATTERNS_H_
 
+#include <llvm/ADT/StringRef.h>
 #include <llvm/IR/PassManager.h>
 
 namespace notdec::mlsub {
@@ -9,30 +10,43 @@ class MLsubRecovery;
 
 namespace notdec::passes::evm {
 
-extern const char *KIND_SOLIDITY_NONPAYABLE;
-extern const char *KIND_SOLIDITY_PAYABILITY_GUARD;
-extern const char *KIND_SOLIDITY_ABI_RETURN;
-extern const char *KIND_SOLIDITY_REVERT;
-extern const char *KIND_SOLIDITY_CHECKED_BOUNDS;
-extern const char *KIND_SOLIDITY_EVENT;
+// Metadata kinds attached by the EVM passes.  Inline constants keep one home
+// for the keys and avoid the class of bug where a .cpp definition drifts from
+// the extern declaration.
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_NONPAYABLE(
+    "notdec.solidity.nonpayable");
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_PAYABILITY_GUARD(
+    "notdec.solidity.payability_guard");
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_ABI_RETURN(
+    "notdec.solidity.abi_return");
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_REVERT(
+    "notdec.solidity.revert");
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_CHECKED_BOUNDS(
+    "notdec.solidity.checked_bounds");
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_EVENT(
+    "notdec.solidity.event");
 // Decimal ABI argument index (as a string) attached to a rewritten calldata
 // word load whose constant byte offset is 4 + 32*i.
-extern const char *KIND_SOLIDITY_CALLDATA_ARG_INDEX;
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_CALLDATA_ARG_INDEX(
+    "notdec.solidity.calldata.index");
 // Decimal ABI argument index (as a string) attached to the length word of a
 // dynamic argument: the load at "head + 4" where head is the offset word of an
 // annotated head slot.  The backend renders it as "<arg>.length" for
 // bytes/string parameters.
-extern const char *KIND_SOLIDITY_CALLDATA_LENGTH;
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_CALLDATA_LENGTH(
+    "notdec.solidity.calldata.length");
 // Marker ("1") on every rewritten calldata word load.  The Solidity backend
 // falls back to a __evm_calldataload intrinsic for loads that have no
 // higher-level identity (no ABI head slot, no dynamic-argument length), so the
 // low-level check stays representable and compilable instead of becoming a
 // TODO.
-extern const char *KIND_SOLIDITY_CALLDATA_RAW;
+inline constexpr llvm::StringLiteral KIND_SOLIDITY_CALLDATA_RAW(
+    "notdec.solidity.calldata.raw");
 // Per-function summary of a reconstructed Yul function (an EVM subroutine the
 // forward compiler kept instead of inlining).  Phase 0 only records the
 // calling-convention shape and the parameter-relative calldata reads.
-extern const char *KIND_EVM_YUL_SUMMARY;
+inline constexpr llvm::StringLiteral KIND_EVM_YUL_SUMMARY(
+    "notdec.evm.yul_function_summary");
 
 // Rebuilds the Yul-function boundary of the forward chain: the decompiled
 // internal helpers with the (mem, calldata, returndata, env, ...) convention

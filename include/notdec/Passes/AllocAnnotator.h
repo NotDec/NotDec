@@ -2,11 +2,12 @@
 #define _NOTDEC_PASSES_ALLOC_ANNOTATOR_H_
 
 #include <llvm/IR/Instruction.h>
+#include <llvm/ADT/StringRef.h>
 #include <llvm/IR/PassManager.h>
 
 namespace notdec {
 
-extern const char *KIND_ALLOC_SIZE;
+inline constexpr llvm::StringLiteral KIND_ALLOC_SIZE("notdec.alloc_size");
 
 struct AllocAnnotator : llvm::PassInfoMixin<AllocAnnotator> {
   llvm::PreservedAnalyses run(llvm::Function &F,

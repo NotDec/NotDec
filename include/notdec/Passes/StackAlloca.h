@@ -1,6 +1,7 @@
 #ifndef _NOTDEC_PASSES_STACK_ALLOCA_H_
 #define _NOTDEC_PASSES_STACK_ALLOCA_H_
 
+#include <llvm/ADT/StringRef.h>
 #include <llvm/IR/Instruction.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/PassManager.h>
@@ -8,8 +9,10 @@
 
 namespace notdec {
 
-extern const char *KIND_STACK_DIRECTION;
-extern const char *KIND_STACK_DIRECTION_NEGATIVE;
+inline constexpr llvm::StringLiteral KIND_STACK_DIRECTION(
+    "notdec.stack_direction");
+inline constexpr llvm::StringLiteral KIND_STACK_DIRECTION_NEGATIVE(
+    "negative");
 bool isGrowNegative(llvm::Instruction *Inst);
 
 struct LinearAllocationRecovery

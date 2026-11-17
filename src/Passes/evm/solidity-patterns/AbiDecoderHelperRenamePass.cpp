@@ -57,40 +57,16 @@ bool isSmallPrivateHelper(Function &F) {
   return true;
 }
 
-Value *getCalldataArg(Function &F) {
-  if (F.arg_size() < 2) {
-    return nullptr;
-  }
-  auto It = F.arg_begin();
-  ++It;
-  Argument &Arg = *It;
-  if (!Arg.getType()->isPointerTy() || Arg.getName() != "calldata") {
-    return nullptr;
-  }
-  return &Arg;
-}
-
-bool isCurrentCalldataPointer(Value *V, Value *Calldata) {
-  V = V == nullptr ? nullptr : V->stripPointerCasts();
-  if (V == Calldata) {
-    return true;
-  }
-  auto *Call = dyn_cast_or_null<CallBase>(V);
-  return Call != nullptr && detail::isCallTo(Call, "notdec_evm_calldata_min_size") &&
-         Call->arg_size() >= 1 &&
-         isCurrentCalldataPointer(Call->getArgOperand(0), Calldata);
-}
-
 bool isCalldataAddress(Value *V, Value *Calldata, unsigned Depth = 0) {
   if (V == nullptr || Depth > 8) {
     return false;
   }
   V = V->stripPointerCasts();
-  if (isCurrentCalldataPointer(V, Calldata)) {
+  if (detail::isCurrentCalldataPointer(V, Calldata)) {
     return true;
   }
   if (auto *PTI = dyn_cast<PtrToIntInst>(V)) {
-    return isCurrentCalldataPointer(PTI->getOperand(0), Calldata);
+    return detail::isCurrentCalldataPointer(PTI->getOperand(0), Calldata);
   }
   if (auto *ITP = dyn_cast<IntToPtrInst>(V)) {
     return isCalldataAddress(ITP->getOperand(0), Calldata, Depth + 1);
@@ -109,36 +85,13 @@ bool isCalldataLoad(Value *V, Value *Calldata) {
          isCalldataAddress(Load->getPointerOperand(), Calldata);
 }
 
-bool valueDependsOn(Value *V, Value *Needle, unsigned Depth = 0) {
-  if (V == nullptr || Needle == nullptr || Depth > 8) {
-    return false;
-  }
-  if (V == Needle) {
-    return true;
-  }
-  auto *Inst = dyn_cast<Instruction>(V);
-  if (Inst == nullptr) {
-    return false;
-  }
-  for (Value *Op : Inst->operands()) {
-    if (valueDependsOn(Op, Needle, Depth + 1)) {
-      return true;
-    }
-  }
-  return false;
-}
-
-bool isConstantValue(Value *V, uint64_t N) {
-  return detail::isConstantIntValue(V, N);
-}
-
 bool hasAddConstant(Value *V, uint64_t N) {
   auto *Op = dyn_cast_or_null<BinaryOperator>(V);
   if (Op == nullptr || Op->getOpcode() != Instruction::Add) {
     return false;
   }
-  return isConstantValue(Op->getOperand(0), N) ||
-         isConstantValue(Op->getOperand(1), N);
+  return detail::isConstantIntValue(Op->getOperand(0), N) ||
+         detail::isConstantIntValue(Op->getOperand(1), N);
 }
 
 bool isNonPointerArgument(Value *V, Function &F) {
@@ -216,7 +169,7 @@ bool valueMentionsCalldataSize(Value *V, Value *Calldata, unsigned Depth = 0) {
 bool returnDependsOn(Function &F, Value *V) {
   for (BasicBlock &BB : F) {
     if (auto *Ret = dyn_cast<ReturnInst>(BB.getTerminator())) {
-      if (valueDependsOn(Ret->getReturnValue(), V)) {
+      if (detail::dependsOnValue(Ret->getReturnValue(), V)) {
         return true;
       }
     }
@@ -265,7 +218,8 @@ HelperFacts collectFacts(Function &F, Value *Calldata) {
     bool MentionsSize = valueMentionsCalldataSize(LHS, Calldata) ||
                         valueMentionsCalldataSize(RHS, Calldata);
     for (LoadInst *Load : Facts.CalldataLoads) {
-      bool CmpUsesLength = valueDependsOn(LHS, Load) || valueDependsOn(RHS, Load);
+      bool CmpUsesLength = detail::dependsOnValue(LHS, Load) ||
+                           detail::dependsOnValue(RHS, Load);
       if (!CmpUsesLength) {
         continue;
       }
@@ -284,7 +238,7 @@ HelperFacts collectFacts(Function &F, Value *Calldata) {
     }
     if (hasAddConstant(Op, 32)) {
       for (LoadInst *Load : Facts.CalldataLoads) {
-        if (valueDependsOn(Op, Load)) {
+        if (detail::dependsOnValue(Op, Load)) {
           Facts.HasDynamicTailShape = true;
         }
       }
@@ -407,7 +361,7 @@ PreservedAnalyses AbiDecoderHelperRenamePass::run(Module &M,
     if (!isSmallPrivateHelper(*F)) {
       continue;
     }
-    Value *Calldata = getCalldataArg(*F);
+    Value *Calldata = detail::getEvmCalldataArgument(*F);
     if (Calldata == nullptr) {
       continue;
     }

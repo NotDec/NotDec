@@ -9,14 +9,6 @@ namespace notdec::passes::evm::detail {
 
 namespace {
 
-std::optional<uint64_t> getUInt64FromConstant(const Constant *C) {
-  auto *CI = dyn_cast_or_null<ConstantInt>(C);
-  if (CI == nullptr || CI->getValue().getActiveBits() > 64) {
-    return std::nullopt;
-  }
-  return CI->getZExtValue();
-}
-
 Value *getValueFromExtValue(const ExtValuePtr &Value) {
   if (auto *V = std::get_if<llvm::Value *>(&Value)) {
     return *V;
@@ -26,13 +18,13 @@ Value *getValueFromExtValue(const ExtValuePtr &Value) {
 
 std::optional<uint64_t> getConstantOffsetFromExtValue(const ExtValuePtr &Ext) {
   if (auto *Addr = std::get_if<ConstantAddr>(&Ext)) {
-    return getUInt64FromConstant(Addr->Val);
+    return getUInt64Constant(Addr->Val);
   }
   if (auto *C = std::get_if<UConstant>(&Ext)) {
     if (isa<ConstantPointerNull>(C->Val)) {
       return 0;
     }
-    return getUInt64FromConstant(C->Val);
+    return getUInt64Constant(C->Val);
   }
   if (Value *V = getValueFromExtValue(Ext)) {
     if (isa<ConstantPointerNull>(V)) {

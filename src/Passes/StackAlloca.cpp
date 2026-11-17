@@ -27,8 +27,6 @@ using namespace llvm;
 
 namespace notdec {
 
-const char *KIND_STACK_DIRECTION = "notdec.stack_direction";
-const char *KIND_STACK_DIRECTION_NEGATIVE = "negative";
 
 // 有些函数会先建栈帧，再通过 exit()/abort() 之类的 noreturn 路径结束。
 // 这类函数在 IR 里通常只有 unreachable 终点，不会显式把 SP restore 回去。

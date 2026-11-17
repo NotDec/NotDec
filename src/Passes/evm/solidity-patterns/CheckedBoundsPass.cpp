@@ -18,17 +18,6 @@ STATISTIC(NumCheckedBounds,
 
 namespace {
 
-uint64_t getRewriteKindCode(StringRef Value) {
-  // Keep marker payloads stable without adding one marker overload per skip
-  // reason.
-  uint64_t Hash = 1469598103934665603ULL;
-  for (char C : Value) {
-    Hash ^= static_cast<unsigned char>(C);
-    Hash *= 1099511628211ULL;
-  }
-  return Hash;
-}
-
 StringRef getCheckedBoundsRewriteMarkerName(StringRef Kind) {
   if (Kind == "checked_add") {
     return "notdec_solidity_rewrite_checked_add";
@@ -234,7 +223,7 @@ void insertCheckedBoundsSkipMarker(LLVMContext &Ctx,
   Value *Args[] = {
       ConstantInt::get(Type::getIntNTy(Ctx, 256), Match.PanicCode.value_or(0)),
       ConstantInt::get(Type::getIntNTy(Ctx, 256),
-                       getRewriteKindCode(Match.SkipReason))};
+                       detail::getRewriteKindCode(Match.SkipReason))};
   Builder.CreateCall(Marker, Args);
 }
 

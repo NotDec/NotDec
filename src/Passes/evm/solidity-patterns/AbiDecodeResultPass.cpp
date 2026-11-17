@@ -38,19 +38,6 @@ struct TracedOffset {
 using ElementOffsets = std::map<unsigned, TracedOffset>;
 using HelperOffsets = std::map<const Function *, ElementOffsets>;
 
-Value *getCalldataArg(Function &F) {
-  if (F.arg_size() < 2) {
-    return nullptr;
-  }
-  auto It = F.arg_begin();
-  ++It;
-  Argument &Arg = *It;
-  if (!Arg.getType()->isPointerTy() || Arg.getName() != "calldata") {
-    return nullptr;
-  }
-  return &Arg;
-}
-
 // Outline helpers receive (mem, calldata, returndata, env, base, size, target).
 // The base formal is the calldata byte offset the helper decodes from.
 const Argument *getBaseFormal(const Function &F) {
@@ -58,18 +45,6 @@ const Argument *getBaseFormal(const Function &F) {
     return nullptr;
   }
   return F.getArg(4);
-}
-
-bool isCurrentCalldataPointer(const Value *V, const Value *Calldata) {
-  V = V == nullptr ? nullptr : V->stripPointerCasts();
-  if (V == Calldata) {
-    return true;
-  }
-  const auto *Call = dyn_cast_or_null<CallBase>(V);
-  return Call != nullptr &&
-         detail::isCallTo(Call, "notdec_evm_calldata_min_size") &&
-         Call->arg_size() >= 1 &&
-         isCurrentCalldataPointer(Call->getArgOperand(0), Calldata);
 }
 
 std::optional<int64_t> constantOffsetValue(const ConstantInt &C) {
@@ -137,7 +112,7 @@ std::optional<TracedOffset> traceCalldataLoad(const Value *V,
   for (unsigned CalldataIndex = 0; CalldataIndex < 2; ++CalldataIndex) {
     const auto *PTI = dyn_cast<PtrToIntInst>(Add->getOperand(CalldataIndex));
     if (PTI == nullptr ||
-        !isCurrentCalldataPointer(PTI->getOperand(0), Calldata)) {
+        !detail::isCurrentCalldataPointer(PTI->getOperand(0), Calldata)) {
       continue;
     }
     return traceOffsetOperand(Add->getOperand(1 - CalldataIndex), BaseFormal);
@@ -289,7 +264,7 @@ PreservedAnalyses AbiDecodeResultPass::run(Module &M, ModuleAnalysisManager &) {
           Known.count(&F) != 0) {
         continue;
       }
-      Value *Calldata = getCalldataArg(F);
+      Value *Calldata = detail::getEvmCalldataArgument(F);
       const Argument *BaseFormal = getBaseFormal(F);
       if (Calldata == nullptr || BaseFormal == nullptr) {
         continue;

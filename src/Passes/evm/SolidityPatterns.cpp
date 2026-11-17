@@ -26,19 +26,6 @@ using namespace llvm;
 
 namespace notdec::passes::evm {
 
-const char *KIND_SOLIDITY_NONPAYABLE = "notdec.solidity.nonpayable";
-const char *KIND_SOLIDITY_PAYABILITY_GUARD = "notdec.solidity.payability_guard";
-const char *KIND_SOLIDITY_ABI_RETURN = "notdec.solidity.abi_return";
-const char *KIND_SOLIDITY_REVERT = "notdec.solidity.revert";
-const char *KIND_SOLIDITY_CHECKED_BOUNDS = "notdec.solidity.checked_bounds";
-const char *KIND_SOLIDITY_EVENT = "notdec.solidity.event";
-const char *KIND_SOLIDITY_CALLDATA_ARG_INDEX =
-    "notdec.solidity.calldata.index";
-const char *KIND_SOLIDITY_CALLDATA_LENGTH =
-    "notdec.solidity.calldata.length";
-const char *KIND_SOLIDITY_CALLDATA_RAW = "notdec.solidity.calldata.raw";
-const char *KIND_EVM_YUL_SUMMARY = "notdec.evm.yul_function_summary";
-
 namespace {
 
 // Affine byte offset relative to a function parameter: Param == -1 means a
@@ -364,6 +351,17 @@ Value *getEvmCalldataRoot(Function &F) {
     return View;
   }
   return Arg;
+}
+
+bool isCurrentCalldataPointer(const Value *V, const Value *Calldata) {
+  V = V == nullptr ? nullptr : V->stripPointerCasts();
+  if (V == Calldata) {
+    return true;
+  }
+  const auto *Call = dyn_cast_or_null<CallBase>(V);
+  return Call != nullptr && isCallTo(Call, "notdec_evm_calldata_min_size") &&
+         Call->arg_size() >= 1 &&
+         isCurrentCalldataPointer(Call->getArgOperand(0), Calldata);
 }
 
 bool isEvmPrivateHelperFunction(const Function &F) {

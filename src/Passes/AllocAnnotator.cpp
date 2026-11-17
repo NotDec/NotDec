@@ -8,7 +8,6 @@ using namespace llvm;
 
 namespace notdec {
 
-const char *KIND_ALLOC_SIZE = "notdec.alloc_size";
 
 void AllocAnnotator::addSizeMetadata(Instruction *I, uint64_t Size) {
   LLVMContext &Context = I->getContext();

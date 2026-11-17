@@ -25,22 +25,10 @@ STATISTIC(NumMemoryArrayByteWrites,
 namespace notdec::passes::evm {
 namespace {
 
-bool isSameValue(Value *LHS, Value *RHS) { return LHS == RHS; }
-
-std::optional<uint64_t> getUInt64Constant(Value *V) {
-  auto *C = dyn_cast_or_null<ConstantInt>(V);
-  if (C == nullptr || C->getValue().getActiveBits() > 64) {
-    return std::nullopt;
-  }
-  return C->getZExtValue();
-}
-
-bool isFreeMemoryPointerLoad(Value *V) {
-  std::optional<detail::EvmMemoryLoad> Load = detail::matchEvmMemoryLoad(V);
-  return Load.has_value() && detail::isConstantIntValue(Load->Address, 64);
-}
-
-bool isZero(Value *V) { return detail::isConstantIntValue(V, 0); }
+// Address identity used by this analysis: strict pointer equality.  The
+// shared detail::isSameValue also folds free-memory reloads and equal integer
+// constants, which would widen the memory-buffer rewrite.
+bool isSamePointerValue(Value *LHS, Value *RHS) { return LHS == RHS; }
 
 bool isFreeMemoryPointerClobber(Instruction &I) {
   std::optional<detail::EvmMemoryStore> Store = detail::matchEvmMemoryStore(&I);
@@ -183,8 +171,11 @@ bool isMemoryCopyWriteCall(CallBase *Call) {
          detail::isCallTo(Call, "evm_codecopy");
 }
 
-std::optional<uint64_t> getOffsetFromBase(Value *Ptr, Value *Base) {
-  if (isSameValue(Ptr, Base)) {
+// Strict form of detail::getOffsetFromBase: only an identical base or a
+// literal "add(base, constant)".  The shared helper also folds constant bases,
+// which would widen what the memory-buffer rewrite accepts.
+std::optional<uint64_t> getDirectOffsetFromBase(Value *Ptr, Value *Base) {
+  if (isSamePointerValue(Ptr, Base)) {
     return 0;
   }
 
@@ -194,10 +185,10 @@ std::optional<uint64_t> getOffsetFromBase(Value *Ptr, Value *Base) {
   }
 
   for (unsigned I = 0; I < 2; ++I) {
-    if (!isSameValue(Add->getOperand(I), Base)) {
+    if (!isSamePointerValue(Add->getOperand(I), Base)) {
       continue;
     }
-    return getUInt64Constant(Add->getOperand(1 - I));
+    return detail::getUInt64Constant(Add->getOperand(1 - I));
   }
   return std::nullopt;
 }
@@ -209,7 +200,7 @@ Value *getArrayByteIndexFromPtr(Value *Ptr, Value *ArrayBase) {
   }
 
   for (unsigned I = 0; I < 2; ++I) {
-    if (!isSameValue(PtrAdd->getOperand(I), ArrayBase)) {
+    if (!isSamePointerValue(PtrAdd->getOperand(I), ArrayBase)) {
       continue;
     }
 
@@ -223,7 +214,8 @@ Value *getArrayByteIndexFromPtr(Value *Ptr, Value *ArrayBase) {
       }
     }
 
-    std::optional<uint64_t> ConstantOffset = getUInt64Constant(DataOffset);
+    std::optional<uint64_t> ConstantOffset =
+        detail::getUInt64Constant(DataOffset);
     if (ConstantOffset.has_value() && *ConstantOffset >= 32) {
       return ConstantInt::get(DataOffset->getType(), *ConstantOffset - 32);
     }
@@ -237,10 +229,10 @@ Value *getAllocationSize(Value *NewPtr, Value *Base) {
   if (Add == nullptr || Add->getOpcode() != Instruction::Add) {
     return nullptr;
   }
-  if (isSameValue(Add->getOperand(0), Base)) {
+  if (isSamePointerValue(Add->getOperand(0), Base)) {
     return Add->getOperand(1);
   }
-  if (isSameValue(Add->getOperand(1), Base)) {
+  if (isSamePointerValue(Add->getOperand(1), Base)) {
     return Add->getOperand(0);
   }
   return nullptr;
@@ -399,7 +391,7 @@ MemoryBufferFacts analyzeMemoryBuffers(Function &F, DominatorTree &DT) {
       continue;
     }
     for (Value *Op : NewPtrUser->operands()) {
-      if (!isFreeMemoryPointerLoad(Op)) {
+      if (!detail::isFreeMemoryPointerLoad(Op)) {
         continue;
       }
       Value *Size = getAllocationSize(NewPtr, Op);
@@ -419,7 +411,7 @@ MemoryBufferFacts analyzeMemoryBuffers(Function &F, DominatorTree &DT) {
 
   SmallVector<Value *, 8> Bases;
   for (Instruction &I : instructions(F)) {
-    if (isFreeMemoryPointerLoad(&I)) {
+    if (detail::isFreeMemoryPointerLoad(&I)) {
       Bases.push_back(&I);
     }
   }
@@ -433,7 +425,7 @@ MemoryBufferFacts analyzeMemoryBuffers(Function &F, DominatorTree &DT) {
         if (!valueAvailableAt(Base, I, DT)) {
           continue;
         }
-        std::optional<uint64_t> Offset = getOffsetFromBase(Ptr, Base);
+        std::optional<uint64_t> Offset = getDirectOffsetFromBase(Ptr, Base);
         if (!Offset.has_value()) {
           continue;
         }
@@ -458,7 +450,7 @@ MemoryBufferFacts analyzeMemoryBuffers(Function &F, DominatorTree &DT) {
           Facts.ArrayByteWrites.push_back(
               MemoryArrayByteWrite{&I, Base, Index, Store->StoredValue});
         }
-        std::optional<uint64_t> Offset = getOffsetFromBase(Ptr, Base);
+        std::optional<uint64_t> Offset = getDirectOffsetFromBase(Ptr, Base);
         if (!Offset.has_value()) {
           continue;
         }
@@ -475,15 +467,15 @@ MemoryBufferFacts analyzeMemoryBuffers(Function &F, DominatorTree &DT) {
 
     if (isMemoryCopyWriteCall(Call) && Call->arg_size() == 5) {
       Value *Dst = Call->getArgOperand(2);
-      if (detail::isCallTo(Call, "evm_returndatacopy") && isZero(Dst) &&
-          isZero(Call->getArgOperand(3))) {
+      if (detail::isCallTo(Call, "evm_returndatacopy") && detail::isZero(Dst) &&
+          detail::isZero(Call->getArgOperand(3))) {
         continue;
       }
       for (Value *Base : Bases) {
         if (!valueAvailableAt(Base, *Call, DT)) {
           continue;
         }
-        std::optional<uint64_t> Offset = getOffsetFromBase(Dst, Base);
+        std::optional<uint64_t> Offset = getDirectOffsetFromBase(Dst, Base);
         if (!Offset.has_value()) {
           continue;
         }
@@ -499,7 +491,7 @@ MemoryBufferFacts analyzeMemoryBuffers(Function &F, DominatorTree &DT) {
         if (!valueAvailableAt(Base, *Call, DT)) {
           continue;
         }
-        std::optional<uint64_t> Offset = getOffsetFromBase(Dst, Base);
+        std::optional<uint64_t> Offset = getDirectOffsetFromBase(Dst, Base);
         if (!Offset.has_value()) {
           continue;
         }

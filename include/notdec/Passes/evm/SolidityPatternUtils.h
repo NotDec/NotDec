@@ -167,6 +167,13 @@ llvm::CallInst *getEvmCalldataViewCall(llvm::Function &F);
 // the %calldata argument (nullptr when the function has no such argument).
 llvm::Value *getEvmCalldataRoot(llvm::Function &F);
 
+// True when V is the given calldata root, or a value threaded through
+// notdec_evm_calldata_min_size from it.  The per-pass copies used to compare
+// against their own root; keep one definition so helper classification and ABI
+// decode tracing agree.
+bool isCurrentCalldataPointer(const llvm::Value *V,
+                              const llvm::Value *Calldata);
+
 // An internal helper function outlined by evm2llvm; it is not part of the
 // contract ABI surface.  Since 2026-09-18 evm2llvm emits these helpers with
 // internal linkage, which is the only classification signal used here: their

@@ -99,7 +99,10 @@ bool shouldMarkPolymorphicFunction(Function &F) {
   return false;
 }
 
-Value *getCalldataArg(Function &F) {
+// Calldata root this pass is allowed to rewrite: the entry's own view value
+// or the helper's calldata formal.  Not the same as
+// detail::getEvmCalldataArgument, which only returns the formal argument.
+Value *getCalldataRootToRewrite(Function &F) {
   if (!shouldRewriteFunction(F)) {
     return nullptr;
   }
@@ -159,14 +162,6 @@ bool usesCurrentCalldata(CallBase &Call, unsigned ArgIndex, Value *Calldata) {
   return Call.arg_size() > ArgIndex && Call.getArgOperand(ArgIndex) == Calldata;
 }
 
-std::optional<uint64_t> getUInt64Constant(Value *V) {
-  auto *Constant = dyn_cast_or_null<ConstantInt>(V);
-  if (Constant == nullptr || Constant->getValue().getActiveBits() > 64) {
-    return std::nullopt;
-  }
-  return Constant->getZExtValue();
-}
-
 std::optional<uint64_t> getNegatedUInt64Constant(Value *V) {
   auto *Constant = dyn_cast_or_null<ConstantInt>(V);
   if (Constant == nullptr || !Constant->getValue().isNegative()) {
@@ -207,7 +202,7 @@ std::optional<uint64_t> matchCalldataSizeMinusConstant(Value *V,
   }
   if (Op->getOpcode() == Instruction::Sub &&
       isCalldataSize(Op->getOperand(0), Calldata)) {
-    return getUInt64Constant(Op->getOperand(1));
+    return detail::getUInt64Constant(Op->getOperand(1));
   }
   if (Op->getOpcode() != Instruction::Add) {
     return std::nullopt;
@@ -229,7 +224,7 @@ std::optional<uint64_t> matchCalldataTooShortICmp(ICmpInst &Cmp,
   ICmpInst::Predicate Pred = Cmp.getPredicate();
 
   if (isCalldataSize(LHS, Calldata)) {
-    std::optional<uint64_t> Bound = getUInt64Constant(RHS);
+    std::optional<uint64_t> Bound = detail::getUInt64Constant(RHS);
     if (!Bound.has_value()) {
       return std::nullopt;
     }
@@ -246,7 +241,7 @@ std::optional<uint64_t> matchCalldataTooShortICmp(ICmpInst &Cmp,
 
   if (std::optional<uint64_t> Base =
           matchCalldataSizeMinusConstant(LHS, Calldata)) {
-    std::optional<uint64_t> Needed = getUInt64Constant(RHS);
+    std::optional<uint64_t> Needed = detail::getUInt64Constant(RHS);
     if (!Needed.has_value()) {
       return std::nullopt;
     }
@@ -267,7 +262,7 @@ std::optional<uint64_t> matchCalldataTooShortICmp(ICmpInst &Cmp,
 
   if (std::optional<uint64_t> Base =
           matchCalldataSizeMinusConstant(RHS, Calldata)) {
-    std::optional<uint64_t> Needed = getUInt64Constant(LHS);
+    std::optional<uint64_t> Needed = detail::getUInt64Constant(LHS);
     if (!Needed.has_value()) {
       return std::nullopt;
     }
@@ -287,7 +282,7 @@ std::optional<uint64_t> matchCalldataTooShortICmp(ICmpInst &Cmp,
   }
 
   if (isCalldataSize(RHS, Calldata)) {
-    std::optional<uint64_t> Bound = getUInt64Constant(LHS);
+    std::optional<uint64_t> Bound = detail::getUInt64Constant(LHS);
     if (!Bound.has_value()) {
       return std::nullopt;
     }
@@ -595,7 +590,7 @@ bool markPolymorphicHelpers(Module &M) {
     if (!shouldMarkPolymorphicFunction(F)) {
       continue;
     }
-    Value *Calldata = getCalldataArg(F);
+    Value *Calldata = getCalldataRootToRewrite(F);
     if (Calldata == nullptr) {
       continue;
     }
@@ -769,7 +764,7 @@ bool rewriteCalldataCopy(CallBase &Call, Value *Calldata, Value *Base) {
 }
 
 bool rewriteFunction(Function &F) {
-  Value *Calldata = getCalldataArg(F);
+  Value *Calldata = getCalldataRootToRewrite(F);
   if (Calldata == nullptr) {
     return false;
   }
