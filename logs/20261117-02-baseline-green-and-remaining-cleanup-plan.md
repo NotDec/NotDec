@@ -269,3 +269,62 @@ Assertion `OpInd >= 0 && ... && User->getOperand(OpInd) == *V &&
   直接编译、`--emit-post-constraint-state`、`--load-post-constraint-state`；
   两次 `.htypes` 与直接编译**逐字节相同**，checkpoint 目录含
   `input.ll/input.bc/simple-type-graph.bin/value-mapping.bin/pndiff-state.bin/manifest.json`。
+
+### 5.7 ConstraintsGenerator 按合并策略拆分（`79f64c28`）
+
+`src/TypeRecovery/mlsub/ConstraintsGenerator.cpp`（5,019 行）拆成：
+
+- `ConstraintsGenerator.cpp`（2,862 行）：`createFunctionNodes`/`run`、
+  `configureConstraintContext`、frame/struct-pointer 证据、deferred ptr-add、
+  `applyStructPtrFieldFollowupMergePolicy`、visitor 侧回调、PNI 桥接。
+- `ConstraintsGeneratorMerge.cpp`（2,016 行）：call-slot 合并的
+  `CallSlotMerge*`/`Pending*` 结构与 `applyTransactionalCallSlotMergePolicy`
+  （原 2,782-3,724 行，约 940 行）、`recordCallArg/ReturnStructPtrMergeCandidate*`、
+  `deferCallConstraint`/`applyDeferredCallConstraints`、call/return/struct-ptr
+  三个 `apply*MergePolicy` 与 `collectStructPtr*` 候选收集。
+- `ConstraintsGeneratorSupport.cpp`（276 行）：`NOTDEC_MERGE_AUDIT`/`NOTDEC_MERGE_SCOPE_*`
+  的枚举与解析、`mergeAuditMode`、`mergeScopePolicyBit`、`mergeFunctionScopeConfig`、
+  `globMatch`/`trimAscii`/`splitCommaList`。
+- `ConstraintsGeneratorInternal.h`（61 行）：上述开关类型与函数的声明，以及 merge 侧用到的
+  三个诊断 helper（`frameVetoDiagEnabled`、`layoutOverlapMode`、
+  `formatStructFieldSlicesForTrace`）；命名空间 `notdec::mlsub::cg_detail`，不安装。
+
+原匿名命名空间整体搬到 support TU（保留内部链接的 helper 仍不导出），只把
+`mergeFunctionScopeConfig`/`mergeScopePolicyBit`/`mergeAuditMode`/`globMatch` 暴露给同目录
+另一个 TU；三个 `static` helper 去掉 `static`。`src/CMakeLists.txt` 注册两个新源文件。
+
+验证：`cmake --build build --target all -j16` 通过；`ctest -j4` 50/53（同 3 个已知失败）；
+`scripts/compare-workdir-artifacts.py /tmp/base-p3 build/test/artifacts` —— 670 个稳定产物
+逐字节相同；`ConstraintsGeneratorTest` 26/26。
+
+### 5.8 文档（`6b2fcb7d`）
+
+`test/README.md` 补一段 SysY 套件的编译器选择规则（`NOTDEC_TEST_CLANG` → `clang-14` →
+`clang` → 自带 clang；子模块 sysy 测试用顶层 cache 变量；缺 wasi-sdk 时 wasm 版跳过）。
+
+## 6 完成情况
+
+| 计划项 | 状态 |
+| --- | --- |
+| 9 个失败逐个取证归因 | 完成（§5.1） |
+| sysy 源准备可配置、去掉 `-opaque-pointers=0` | 完成，9/9 通过且 oracle 未变（`d8afbc53`） |
+| #48 EVM patterns oracle 重锚 | 完成，103/103（`d8afbc53`，7 例每例语义差见 §5.1） |
+| #51/#52 HType 快照重锚 | 完成，llvm-ir 22/22、evm 16/16（`d8afbc53`） |
+| #44 TypeBuilder 单测 | 完成，判定为测试钉旧表示，改为接受等价编码（`d8afbc53`） |
+| #1/#4 子模块 sysy 基础设施 | 完成：可配置 clang + 缺 wasi-sdk 跳过（`0206ee0d`/`e554e4b`/`b384f3a`）；#1 暴露 llvm2c 产品崩溃，按范围只记录（§5.3.1） |
+| #5/#9 子模块结构器测试 | 结论：既有的期望漂移，`logs/20260923-03`/`20260923-05`/`20260927-01` 均有记录，本轮不改 |
+| 单测目标改名 | 完成（`d5c06f6a`） |
+| EvmStorageHighLevelRewritePass 拆分 | 完成（`8a8c0d2a`） |
+| MLsubCheckpoint 拆分 | 完成（`af864d2f`） |
+| ConstraintsGenerator 拆分 | 完成（`79f64c28`） |
+| workdir 碎屑 | 完成：`phi_demote_htypes_smoke.py` 用临时 `--work-dir`（`e554e4b`） |
+
+最终 ctest：**50/53**，剩 3 个都已记录：
+
+1. `sysy-tests`（llvm2c）：clang 22 编译的 `04_arr_defn3` 触发
+   `ExtValuePtr.cpp:300` 断言，属 llvm2c 产品问题，建议单独 goal（§5.3.1）。
+2. `structuring-smoke`：既有 C 侧期望漂移（30 行），文档多处记为“与基线逐行一致”。
+3. `sailr-bench2-migration`：既有迁移期望漂移 + `lighttpd module-all` 超时。
+
+watch：`notdec.type_recovery.sysy.tr_level_2` 现在真正执行（9/9 绿）；wasm2llvm 的
+`sysy-tests` 因缺 wasi-sdk 不再注册（53 个测试而非 54）。
