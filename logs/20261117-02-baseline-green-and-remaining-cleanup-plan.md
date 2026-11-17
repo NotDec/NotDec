@@ -326,5 +326,5 @@ Assertion `OpInd >= 0 && ... && User->getOperand(OpInd) == *V &&
 2. `structuring-smoke`：既有 C 侧期望漂移（30 行），文档多处记为“与基线逐行一致”。
 3. `sailr-bench2-migration`：既有迁移期望漂移 + `lighttpd module-all` 超时。
 
-watch：`notdec.type_recovery.sysy.tr_level_2` 现在真正执行（9/9 绿）；wasm2llvm 的
+备注：`notdec.type_recovery.sysy.tr_level_2` 现在真正执行（9/9 绿）；wasm2llvm 的
 `sysy-tests` 因缺 wasi-sdk 不再注册（53 个测试而非 54）。
