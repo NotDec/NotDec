@@ -1,4 +1,5 @@
-#include "notdec/TypeRecovery/mlsub/MLsubGenerator.h"
+#include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
+#include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
 
 #include "binarysub/SimpleTypeSnapshot.h"
 #include "notdec-llvm2c/Interface/ExtValuePtr.h"

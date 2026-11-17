@@ -1,5 +1,9 @@
-#ifndef _BINARYSUB_MLSUBGENERATOR_H_
-#define _BINARYSUB_MLSUBGENERATOR_H_
+#ifndef _NOTDEC_MLSUB_CONSTRAINTS_GENERATOR_H_
+#define _NOTDEC_MLSUB_CONSTRAINTS_GENERATOR_H_
+
+// Constraint generation for one SCC: the visitor that walks the IR, the
+// on-demand merge policies, and the PNDiff/type-node bookkeeping.  The recovery
+// driver that owns SCCs and overrides lives in MLsubRecovery.h.
 
 #include <array>
 #include <cassert>
@@ -8,7 +12,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <execinfo.h>
-#include <sstream>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -16,12 +19,15 @@
 #include <optional>
 #include <ostream>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <tuple>
 #include <variant>
 #include <vector>
 
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/StringRef.h>
 #include <llvm/Analysis/CallGraph.h>
 #include <llvm/IR/Constant.h>
 #include <llvm/IR/Function.h>
@@ -34,14 +40,13 @@
 #include <llvm/IR/PassManager.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
-#include <llvm/ADT/ArrayRef.h>
-#include <llvm/ADT/StringRef.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Support/FormattedStream.h>
 #include <llvm/Support/JSON.h>
 
-
+#include "TypeRecovery/mlsub/EVMStoreEvidence.h"
 #include "TypeRecovery/mlsub/MergePolicyEval.h"
+#include "TypeRecovery/mlsub/Types.h"
 #include "binarysub/EventLog.h"
 #include "binarysub/PNDiff.h"
 #include "binarysub/binarysub-core.h"
@@ -73,149 +78,6 @@ bool diagEnabled(llvm::StringRef Name);
 // genTypes phases are sequential within one SCC. Keeping only microsecond
 // counters lets solveAndLowerTypes() aggregate every SCC without retaining any
 // type graph or debug-output state.
-struct GenTypesPhaseTiming {
-  std::uint64_t WallUs = 0;
-  std::uint64_t CpuUs = 0;
-  bool CpuAvailable = false;
-};
-
-struct GenTypesTiming {
-  GenTypesPhaseTiming Prepare;
-  GenTypesPhaseTiming Bulk;
-  GenTypesPhaseTiming Lower;
-  GenTypesPhaseTiming Upper;
-  GenTypesPhaseTiming DebugOutput;
-};
-
-// bottomUpPhase is split only at existing sequential boundaries. Each phase
-// keeps its solver counters so time changes can be compared with recursive
-// constraint work instead of only top-level addSubtype calls.
-struct BottomUpPhaseTiming {
-  std::uint64_t WallUs = 0;
-  std::uint64_t CpuUs = 0;
-  bool CpuAvailable = false;
-  long ResidentRssKb = 0;
-  binarysub::ConstraintSolverStats ConstraintStats;
-};
-
-// These counters split the expensive policy stages without retaining any
-// candidate data after an SCC finishes. WorkItems is the number of entries or
-// candidates seen by that subphase; it is only a scale indicator, not a result
-// count. The whole structure is populated only with NOTDEC_DIAG=timing.
-struct BottomUpSubphaseTiming {
-  std::uint64_t WallUs = 0;
-  std::uint64_t CpuUs = 0;
-  bool CpuAvailable = true;
-  std::uint64_t WorkItems = 0;
-};
-
-enum class BottomUpStage : std::size_t {
-  FunctionNodes,
-  VisitorConstraints,
-  SccDeferredCalls,
-  PNDiffSolve,
-  CallInterfaceMerge,
-  StructSlotMerge,
-  FieldFollowupMerge,
-  Overrides,
-  SummaryInstantiation,
-  PostSummaryDeferredCalls,
-  PostSummaryCallInterfaceMerge,
-  PostSummaryFieldFollowupMerge,
-  Count,
-};
-
-enum class BottomUpSubstage : std::size_t {
-  DeferredCallSubtype,
-  DeferredCallCandidateCollect,
-  CallInterfacePlan,
-  CallInterfacePrecheck,
-  CallInterfaceTransaction,
-  StructSlotCandidateCollect,
-  StructSlotCandidateApply,
-  FieldFollowupCandidateCollect,
-  FieldFollowupCandidateApply,
-  Count,
-};
-
-struct BottomUpTiming {
-  std::array<BottomUpPhaseTiming,
-             static_cast<std::size_t>(BottomUpStage::Count)>
-      Phases;
-  std::array<BottomUpSubphaseTiming,
-             static_cast<std::size_t>(BottomUpSubstage::Count)>
-      Subphases;
-  // Cross-SCC summary instantiation reuses the same policy functions. Keep a
-  // second aggregate so their work is not silently charged to the main SCC
-  // stages with similar names.
-  std::array<BottomUpSubphaseTiming,
-             static_cast<std::size_t>(BottomUpSubstage::Count)>
-      PostSummarySubphases;
-
-  BottomUpPhaseTiming &at(BottomUpStage Stage) {
-    return Phases.at(static_cast<std::size_t>(Stage));
-  }
-  const BottomUpPhaseTiming &at(BottomUpStage Stage) const {
-    return Phases.at(static_cast<std::size_t>(Stage));
-  }
-  BottomUpSubphaseTiming &at(BottomUpSubstage Stage) {
-    return Subphases.at(static_cast<std::size_t>(Stage));
-  }
-  const BottomUpSubphaseTiming &at(BottomUpSubstage Stage) const {
-    return Subphases.at(static_cast<std::size_t>(Stage));
-  }
-  BottomUpSubphaseTiming &atPostSummary(BottomUpSubstage Stage) {
-    return PostSummarySubphases.at(static_cast<std::size_t>(Stage));
-  }
-  const BottomUpSubphaseTiming &atPostSummary(BottomUpSubstage Stage) const {
-    return PostSummarySubphases.at(static_cast<std::size_t>(Stage));
-  }
-};
-
-// This control-flow signal unwinds the pass pipeline before an incomplete type
-// map reaches lowering or an output backend. main translates it to exit 75.
-class SimplifyDiagnosticStop final : public std::runtime_error {
-public:
-  using std::runtime_error::runtime_error;
-};
-
-struct ConstraintsGenerator;
-
-struct RecordedStore {
-  ExtValuePtr Addr;
-  SimpleType ValueTy = nullptr;
-  unsigned BitSize = 0;
-  llvm::Instruction *Source = nullptr;
-};
-
-// EVM semantic passes use this as field evidence after HType has already
-// confirmed a buffer field.  It preserves the original store/value pair without
-// exposing BinarySub's temporary type nodes past type recovery.
-struct EVMStoreEvidence {
-  ExtValuePtr Addr;
-  llvm::Value *StoredValue = nullptr;
-  unsigned BitSize = 0;
-  llvm::Instruction *Source = nullptr;
-};
-
-/// EVM semantic passes need the original store instructions after BinarySub
-/// state has been converted into HType. This is evidence collection only; it
-/// does not model aliases or create any pointer-analysis constraints.
-struct EVMStoreRecords {
-  std::map<ExtValuePtr, std::vector<RecordedStore>> StoresByAddr;
-};
-
-#ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
-// One origin id space per recovery.  instantiate_type_graph copies types (and
-// the origins carried on them) from one SCC into another, so a per-generator
-// table would let a foreign id be read against the wrong kind table.  The
-// description/kind tables are shared, so a type instantiated into another SCC
-// never carries an id that would be read against the wrong table.
-struct BoundOriginTable {
-  std::vector<std::string> Descriptions;
-  std::vector<std::uint8_t> Kinds;
-};
-#endif
 
 struct ConstraintsGenerator {
   long PointerSize = 0;
@@ -1689,272 +1551,6 @@ protected:
     // use opTypes to handle other insts.
     void visitInstruction(llvm::Instruction &I);
   };
-};
-
-struct SCCData {
-  std::vector<llvm::CallGraphNode *> Nodes;
-  std::string SCCName;
-  std::set<llvm::Function *> SCCSet;
-  std::shared_ptr<ConstraintsGenerator> Generator;
-  unsigned int level = 0;
-  // Dominator mode (NOTDEC_POLY_DOMINATOR_LEVELS=1): a marked SCC starts a
-  // generalization region (PolyLevels.md §6/§8).  Its type is a scheme: every
-  // call site instantiates it, and the unmarked SCCs it dominates belong to
-  // the same region and are copied with it.  Other SCCs are monotypes: calls
-  // into them share their nodes and never copy the callee.  The historical
-  // max mode keeps IsPolymorphic as the flag and instantiates every
-  // cross-generator callee.
-  bool IsRegionEntry = false;
-
-  void onIRChanged() { Generator.reset(); }
-  // TODO disable copy constructor
-};
-
-struct AllGraphs {
-  std::vector<SCCData> AllSCCs;
-  // Indices into AllSCCs in the order bottomUpPhase() must solve them:
-  // scheme summaries before their callers, monotype callees after theirs.
-  std::vector<std::size_t> SolveOrder;
-  std::map<llvm::CallGraphNode *, std::size_t> Func2SCCIndex;
-  std::map<llvm::CallGraphNode *, std::set<llvm::CallGraphNode *>>
-      Callee2Callers;
-  llvm::CallGraph *CG = nullptr;
-};
-
-class MLsubRecovery {
-  const llvm::Module &Mod;
-  llvm::ModuleAnalysisManager &MAM;
-
-  std::string data_layout = Mod.getDataLayoutStr();
-  unsigned int PointerSize = Mod.getDataLayout().getPointerSizeInBits();
-
-  AllGraphs AG;
-#ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
-  // One origin id space for every SCC generator of this recovery; the kinds
-  // and descriptions stay valid when a type is instantiated across SCCs.
-  std::shared_ptr<BoundOriginTable> RecoveryBoundOrigins =
-      std::make_shared<BoundOriginTable>();
-#endif
-  std::unique_ptr<llvm::CallGraph> CallG;
-  std::optional<llvm::raw_fd_ostream> SCCsCatalog;
-  std::unique_ptr<std::ofstream> BinarysubTraceFile;
-  const char *SummaryFile = std::getenv("NOTDEC_SUMMARY_OVERRIDE");
-  const char *SignatureFile = std::getenv("NOTDEC_SIGNATURE_OVERRIDE");
-  const char *ExtraConstraintsFile = std::getenv("NOTDEC_EXTRA_CONSTRAINTS");
-  std::string MergeEvalDir;
-  std::string EmitPostConstraintStateDir;
-  std::string LoadPostConstraintStateDir;
-  int TypeRecoveryLevel = 0;
-  bool ThrowOnDiagnosticStop = true;
-  std::string FailureReason;
-  bool LoadedPostConstraintState = false;
-  std::shared_ptr<MergePolicyEval> MergeEval;
-  bool EnableStructPtrLoadStoreMerge = false;
-  // Generic allocator wrappers must become SCC summary boundaries before
-  // prepareSCC(), otherwise callers and the wrapper body share one monotype SCC.
-  std::set<llvm::Function *> DetectedMallocWrappers;
-  // Buffer and generic-context APIs reuse one declaration for unrelated caller
-  // types. Mark them polymorphic before SCC partitioning so each callsite gets
-  // fresh argument variables instead of sharing one `read::arg1`-style node.
-  std::set<llvm::Function *> DetectedPolymorphicBufferFunctions;
-  // Set by PolymorphicMarkingPass; when true MLsubRecovery::run does not run
-  // the recognition sources again (the pass already did, before the call
-  // graph).
-  bool PolymorphicMarkingDone = false;
-  // Set once the summary/signature override documents and the primitive
-  // semantic lattices are registered.
-  bool OverridesLoaded = false;
-  llvm::json::Value SummaryOverrideDoc = nullptr;
-  std::set<llvm::Function *> SummaryOverrideFuncs;
-  llvm::json::Value SignatureOverrideDoc = nullptr;
-  std::set<llvm::Function *> SignatureOverrideFuncs;
-  llvm::json::Value ExtraConstraintsDoc = nullptr;
-  std::set<llvm::Function *> ExtraConstraintsFuncs;
-  bool WrotePNDiffOverrideWarningHeader = false;
-  // std::map<llvm::Function *, binarysub::TypeScheme> PolySchemes;
-  SimpleType MemoryType = nullptr;
-  SimpleType StorageType = nullptr;
-  std::map<std::string, SimpleType> StorageFields;
-
-  // HTypeContext for type building
-  std::shared_ptr<ast::HTypeContext> HCtx;
-
-  std::function<bool(llvm::Function *)> isPolymorphic = [](llvm::Function *F) {
-    if (auto Env = std::getenv("NOTDEC_DEFAULT_POLY")) {
-      if (std::strcmp(Env, "1") == 0) {
-        return true;
-      }
-    }
-    return false;
-  };
-
-  // Per-(callee, position) call-site type evidence for the polymorphic
-  // candidate report.  A position whose callers show more than one pointee
-  // shape is a candidate for marking.  Diagnostic only: nothing reads it back
-  // into the solver.
-  struct PolyCallEvidence {
-    std::set<std::string> Shapes;
-    std::size_t Calls = 0;
-  };
-  std::map<std::pair<const llvm::Function *, int>, PolyCallEvidence>
-      PolyCallEvidenceByPosition;
-
-public:
-  struct OverrideTypeRecipe {
-    SimpleType Root = nullptr;
-    std::vector<std::pair<SimpleType, SimpleType>> Constraints;
-  };
-
-  struct OverrideBuildContext {
-    ConstraintsGenerator &Generator;
-    llvm::Function &Func;
-    std::map<int64_t, SimpleType> Vars;
-    std::map<int64_t, std::uint32_t> VarBitWidths;
-  };
-
-  MLsubRecovery(llvm::Module &Mod, llvm::ModuleAnalysisManager &MAM)
-      : Mod(Mod), MAM(MAM) {}
-
-  void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
-  void setPostConstraintCheckpointDirectories(std::string EmitDir,
-                                              std::string LoadDir) {
-    EmitPostConstraintStateDir = std::move(EmitDir);
-    LoadPostConstraintStateDir = std::move(LoadDir);
-  }
-  void setTypeRecoveryLevel(int Level) { TypeRecoveryLevel = Level; }
-  void setThrowOnDiagnosticStop(bool Throw) {
-    ThrowOnDiagnosticStop = Throw;
-  }
-  bool failed() const { return !FailureReason.empty(); }
-  const std::string &failureReason() const { return FailureReason; }
-  const llvm::Module &getCheckpointModule() const { return Mod; }
-  llvm::StringRef getCheckpointDataLayout() const { return data_layout; }
-  unsigned getCheckpointPointerSize() const { return PointerSize; }
-  int getCheckpointTypeRecoveryLevel() const { return TypeRecoveryLevel; }
-  bool getCheckpointStructMergeEnabled() const {
-    return EnableStructPtrLoadStoreMerge;
-  }
-  const llvm::json::Value &getCheckpointSummaryDoc() const {
-    return SummaryOverrideDoc;
-  }
-  const llvm::json::Value &getCheckpointSignatureDoc() const {
-    return SignatureOverrideDoc;
-  }
-  const llvm::json::Value &getCheckpointExtraConstraintsDoc() const {
-    return ExtraConstraintsDoc;
-  }
-  // The level hook (isPolymorphic) is private; the marking pass reports it.
-  bool isLevelPolymorphic(llvm::Function *F) const { return isPolymorphic(F); }
-  // The argument position a call to F returns, from the import semantics
-  // (builtin copy table, NOTDEC_RET_ALIAS_OF_ARG, NOTDEC_POLY_FUNCS
-  // ret_alias_of_arg).  nullopt means F is not known to return an argument --
-  // read/write return a count, allocators return fresh memory.  The marking
-  // pass uses this instead of inferring "returns an argument" from the call
-  // shape.
-  std::optional<unsigned int> retAliasArgOf(const llvm::Function &F) const;
-  bool isPolymorphicMarkingDone() const { return PolymorphicMarkingDone; }
-  void setPolymorphicMarkingDone(bool Value = true) {
-    PolymorphicMarkingDone = Value;
-  }
-  const std::set<llvm::Function *> &getCheckpointMallocWrappers() const {
-    return DetectedMallocWrappers;
-  }
-  const std::set<llvm::Function *> &
-  getCheckpointPolymorphicBufferFunctions() const {
-    return DetectedPolymorphicBufferFunctions;
-  }
-  void setMergeStructPtrLoadStore(bool Enable) {
-    EnableStructPtrLoadStoreMerge = Enable;
-  }
-  void run();
-  void runImpl();
-  void loadSummaryFile(llvm::Module &M, const char *path,
-                       bool StrictValidation = true);
-  void loadSignatureFile(llvm::Module &M, const char *path,
-                         bool StrictValidation = true);
-  void validateExtraConstraintsFile(llvm::Module &M, const char *Path,
-                                    llvm::StringRef ModuleSHA256Hex);
-  void emitTRInputArtifacts(llvm::Module &M, llvm::StringRef OutputPath);
-  void loadOverridesAndPrimitives(llvm::Module &M);
-  void detectMallocWrappers(llvm::Module &M);
-  void markBuiltinPolymorphicBufferFunctions(llvm::Module &M);
-  const llvm::json::Value *getExtraConstraintsSpec(
-      const llvm::Function &Func) const;
-  const llvm::json::Value *getSummaryOverrideSpec(
-      const llvm::Function &Func) const;
-  bool isSummaryOverridePolymorphic(const llvm::Function &Func) const;
-  bool isOpaqueBody(const llvm::Function &Func) const;
-  const llvm::json::Value *getSignatureOverrideSpec(
-      const llvm::Function &Func) const;
-  OverrideTypeRecipe buildOverrideType(const llvm::json::Value &Expr,
-                                       OverrideBuildContext &Ctx,
-                                       llvm::StringRef Path,
-                                       bool AllowNull = false);
-  void applyOverrideRecipe(ConstraintsGenerator &G,
-                           const OverrideTypeRecipe &Recipe);
-  void applySummaryOverride(ConstraintsGenerator &G, llvm::Function &Func,
-                            const llvm::json::Value &Spec);
-  void applyUpperBoundSignatureOverride(ConstraintsGenerator &G,
-                                        llvm::Function &Func,
-                                        const llvm::json::Value &Spec);
-  void applyExtraConstraints(ConstraintsGenerator &G, llvm::Function &Func,
-                             const llvm::json::Value &Spec);
-  // 形成单独分析的SCC群。（按需复制多态函数）
-  void prepareSCC(llvm::CallGraph &CG);
-  void bottomUpPhase();
-  void recordPolyCallEvidence(llvm::Function &Target,
-                              const binarysub::SimpleType &ActualFunc);
-  void writePolyCallEvidenceReport() const;
-  // Reserved for a future caller-to-callee constraint propagation pass. The
-  // current MLsub pipeline has no top-down graph mutation yet, so this phase
-  // intentionally remains an explicit no-op between bottom-up generation and
-  // CompactType/HType solving.
-  void topDownConstraintPhase();
-  void savePostConstraintState(llvm::StringRef Directory,
-                               llvm::StringRef ModuleSHA256Hex);
-  void loadPostConstraintState(llvm::StringRef Directory,
-                               llvm::StringRef ModuleSHA256Hex);
-  // Solve the completed SimpleType graph and lower each SCC result to HType.
-  void solveAndLowerTypes();
-
-  using Result = ::notdec::llvm2c::HTypeResult;
-  std::unique_ptr<Result> ResultVal;
-  std::vector<EVMStoreEvidence> EVMStores;
-  std::unique_ptr<Result> &getResult(llvm::Module &M1,
-                                     llvm::ModuleAnalysisManager &MAM) {
-    if (ResultVal == nullptr) {
-      genASTTypes(M1);
-    }
-    return ResultVal;
-  }
-  llvm::ArrayRef<EVMStoreEvidence> getEVMStoreEvidence() const {
-    return EVMStores;
-  }
-  void genASTTypes(llvm::Module &M);
-};
-
-struct MLsubRecoveryMain : llvm::PassInfoMixin<MLsubRecoveryMain> {
-
-  MLsubRecovery &TR;
-  MLsubRecoveryMain(MLsubRecovery &TR) : TR(TR) {}
-
-  llvm::PreservedAnalyses run(llvm::Module &M,
-                              llvm::ModuleAnalysisManager &MAM) {
-    TR.run();
-    return llvm::PreservedAnalyses::all();
-  }
-};
-
-// Currently only break stack.
-struct MLsubRecoveryOpt : llvm::PassInfoMixin<MLsubRecoveryOpt> {
-
-  MLsubRecovery &TR;
-  MLsubRecoveryOpt(MLsubRecovery &TR) : TR(TR) {}
-
-  llvm::PreservedAnalyses run(llvm::Module &M,
-                              llvm::ModuleAnalysisManager &MAM) {
-    assert(false && "TODO");
-  }
 };
 
 } // namespace notdec::mlsub

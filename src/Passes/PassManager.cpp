@@ -54,7 +54,7 @@
 #include "Passes/ReorderBlocks.h"
 #include "Passes/LinearAllocationRecovery.h"
 #include "Passes/evm/Passes.h"
-#include "TypeRecovery/mlsub/MLsubGenerator.h"
+#include "TypeRecovery/mlsub/MLsubRecovery.h"
 #include "TypeRecovery/mlsub/PolymorphicMarking.h"
 #include "Utils/Utils.h"
 

@@ -3,7 +3,8 @@
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Analysis/ValueTracking.h>
 #include "Passes/evm/support/PatternHelpers.h"
-#include "notdec/TypeRecovery/mlsub/MLsubGenerator.h"
+#include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
+#include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
 #include "Utils/CallGraphDotInfo.h"
 #include "binarysub/LogDir.h"
 #include "binarysub/binarysub-core.h"
@@ -4241,7 +4242,7 @@ MergeAuditMode mergeAuditMode() {
 }
 
 // ---- Per-function merge-policy scope (NOTDEC_MERGE_SCOPE_*) --------------
-// Parsed once per process.  See the declaration in MLsubGenerator.h and log
+// Parsed once per process.  See diagEnabled() in ConstraintsGenerator.h and log
 // 176 §5.1 (function axis) / log 187.
 enum class MergeScopeMode { Off, Skip, Strict };
 

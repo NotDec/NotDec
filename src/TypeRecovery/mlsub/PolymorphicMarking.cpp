@@ -16,7 +16,7 @@
 
 #include "binarysub/LogDir.h"
 #include "notdec/TypeRecovery/mlsub/AllocatorBoundaryAnalysis.h"
-#include "notdec/TypeRecovery/mlsub/MLsubGenerator.h"
+#include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
 #include "notdec/TypeRecovery/mlsub/Metadata.h"
 #include "notdec/TypeRecovery/mlsub/PolymorphicPositions.h"
 

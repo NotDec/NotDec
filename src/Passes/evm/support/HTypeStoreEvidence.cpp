@@ -1,5 +1,7 @@
 #include "Passes/evm/support/PatternHelpers.h"
-#include "TypeRecovery/mlsub/MLsubGenerator.h"
+#include "TypeRecovery/mlsub/EVMStoreEvidence.h"
+
+#include "binarysub/HType.h"
 
 #include <notdec-llvm2c/Interface/ExtValuePtr.h>
 

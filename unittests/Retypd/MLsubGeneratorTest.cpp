@@ -1,4 +1,5 @@
-#include "TypeRecovery/mlsub/MLsubGenerator.h"
+#include "TypeRecovery/mlsub/ConstraintsGenerator.h"
+#include "TypeRecovery/mlsub/MLsubRecovery.h"
 #include "TypeRecovery/mlsub/Metadata.h"
 #include "binarysub/binarysub.h"
 #include "notdec/TypeRecovery/mlsub/AllocatorBoundaryAnalysis.h"

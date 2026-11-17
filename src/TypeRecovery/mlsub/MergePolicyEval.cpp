@@ -1,6 +1,7 @@
 #include "notdec/TypeRecovery/mlsub/MergePolicyEval.h"
 
-#include "notdec/TypeRecovery/mlsub/MLsubGenerator.h"
+#include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
+#include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
 #include "notdec/Utils/Utils.h"
 
 #include <llvm/ADT/StringExtras.h>
