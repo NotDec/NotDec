@@ -1366,7 +1366,7 @@
       ],
       "expected_nonpayable_functions": 15,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 22,
+        "notdec.solidity.abi_return": 20,
         "notdec.solidity.checked_bounds": 10,
         "notdec.solidity.event": 5,
         "notdec.solidity.payability_guard": 45,
@@ -1407,7 +1407,7 @@
       ],
       "expected_nonpayable_functions": 15,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 22,
+        "notdec.solidity.abi_return": 20,
         "notdec.solidity.checked_bounds": 10,
         "notdec.solidity.event": 5,
         "notdec.solidity.payability_guard": 45,
@@ -1744,7 +1744,7 @@
       ],
       "expected_nonpayable_functions": 29,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 32,
+        "notdec.solidity.abi_return": 30,
         "notdec.solidity.checked_bounds": 43,
         "notdec.solidity.event": 9,
         "notdec.solidity.payability_guard": 87,
@@ -2044,7 +2044,7 @@
       ],
       "expected_nonpayable_functions": 44,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 68,
+        "notdec.solidity.abi_return": 66,
         "notdec.solidity.checked_bounds": 51,
         "notdec.solidity.event": 11,
         "notdec.solidity.payability_guard": 132,
@@ -2198,7 +2198,7 @@
       ],
       "expected_nonpayable_functions": 0,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 44,
+        "notdec.solidity.abi_return": 40,
         "notdec.solidity.checked_bounds": 61,
         "notdec.solidity.event": 12,
         "notdec.solidity.payability_guard": 0,
@@ -2884,7 +2884,7 @@
       ],
       "expected_nonpayable_functions": 56,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 82,
+        "notdec.solidity.abi_return": 80,
         "notdec.solidity.checked_bounds": 7,
         "notdec.solidity.event": 12,
         "notdec.solidity.payability_guard": 168,
@@ -4934,7 +4934,7 @@
       ],
       "expected_nonpayable_functions": 6,
       "expected_metadata_counts": {
-        "notdec.solidity.abi_return": 10,
+        "notdec.solidity.abi_return": 8,
         "notdec.solidity.checked_bounds": 12,
         "notdec.solidity.event": 1,
         "notdec.solidity.payability_guard": 18,

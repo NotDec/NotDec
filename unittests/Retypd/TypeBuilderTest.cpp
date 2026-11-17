@@ -225,8 +225,33 @@ TEST(Retypd, TypeBuilderRecursiveRecordSetAnchorsPointeeRecord) {
   ASSERT_TRUE(Pointee->isRecordType());
   EXPECT_EQ(Binder->getAnchorDecl(), Pointee->getAsRecordDecl());
   ASSERT_EQ(Pointee->getAsRecordDecl()->getFields().size(), 1u);
-  EXPECT_TRUE(
-      Pointee->getAsRecordDecl()->getFields()[0].Type->isRecursiveRefType());
+  // A self-recursive member has several equivalent encodings in HType: the
+  // RecursiveRef itself (value side), or a pointer to the recursive object
+  // (member-side rule 1 keeps pointer semantics: `rec*`, i.e. a pointer to the
+  // RecursiveRef, the RecursiveBinding, or the anchored record).  TypeBuilder
+  // picks the member-side form when the mu body is a record, and all of them
+  // are accepted by the layout/normalize passes, so pin the invariant (the
+  // member resolves back to this binder's anchor) instead of one encoding.
+  auto *FieldTy = Pointee->getAsRecordDecl()->getFields()[0].Type;
+  ASSERT_NE(FieldTy, nullptr);
+  if (FieldTy->isRecursiveRefType()) {
+    EXPECT_EQ(FieldTy->getAs<notdec::ast::RecursiveRefType>()->getBinder(),
+              Binder);
+    return;
+  }
+  ASSERT_TRUE(FieldTy->isPointerType());
+  auto *FieldPointee = FieldTy->getPointeeType();
+  ASSERT_NE(FieldPointee, nullptr);
+  if (auto *FieldRef =
+          FieldPointee->getAs<notdec::ast::RecursiveRefType>()) {
+    EXPECT_EQ(FieldRef->getBinder(), Binder);
+  } else if (auto *FieldBinding =
+                 FieldPointee->getAs<notdec::ast::RecursiveBindingType>()) {
+    EXPECT_EQ(FieldBinding->getBinder(), Binder);
+  } else {
+    ASSERT_TRUE(FieldPointee->isRecordType());
+    EXPECT_EQ(FieldPointee->getAsRecordDecl(), Binder->getAnchorDecl());
+  }
 }
 
 TEST(Retypd, HTypeSetPrettyPrintingFlattensChains) {

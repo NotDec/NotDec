@@ -5,9 +5,7 @@
   ],
   "source_prep": {
     "kind": "clang-ir",
-    "binary": "clang-14",
     "args": [
-      "-opaque-pointers=0",
       "-S",
       "-emit-llvm",
       "-O0",
@@ -16,6 +14,11 @@
       "-fno-builtin",
       "-I",
       "{manifest_dir}/support"
+    ],
+    "binaries": [
+      "clang-14",
+      "clang",
+      "{project_root}/llvm-22.1.0.obj/bin/clang"
     ]
   },
   "cases": [

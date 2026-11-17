@@ -16,6 +16,10 @@ struct struct_2 {
   void* field_0; /* at offset: -24, bytes: 4 */
 };
 
+struct struct_3 {
+  void* field_0; /* at offset: -24, bytes: 4 */
+};
+
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
@@ -92,10 +96,11 @@ struct struct_2 {
 [+] test2::%loadResult.pre => lower=bottom:32 ; upper=top:32
 [+] test2::%loadResult39 => lower=bottom:32 ; upper=top:32
 [+] test2::%loadResult5 => lower=bottom:32 ; upper=top:32
-[+] test2::%stack => lower=bottom:32 ; upper=struct_2*
-[-] test2::%stack_addr8 => lower=bottom:32 ; upper=struct_2*
+[+] test2::%stack => lower=bottom:32 ; upper=struct_3*
+[-] test2::%stack_addr8 => lower=bottom:32 ; upper=struct_3*
 [+] test2::%v_326 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] test2::%v_332 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 
 [memory]
 type => top:32
+

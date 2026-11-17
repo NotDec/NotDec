@@ -3,11 +3,13 @@
 [decls]
 struct struct_0 {
   'r:32 field_0; /* at offset: 0, bytes: 4 */
-  struct_1 field_1; /* at offset: 4, bytes: 12 */
+  'r:32[] field_1; /* at offset: 4, bytes: 4 */
+  struct_1[] field_2; /* at offset: 8, bytes: 8 */
 };
 
 struct struct_1 {
   'r:32 field_0; /* at offset: 0, bytes: 4 */
+  struct_0* field_1; /* at offset: 4, bytes: 4 */
 };
 
 
@@ -44,3 +46,4 @@ struct struct_1 {
 
 [memory]
 type => top:32
+

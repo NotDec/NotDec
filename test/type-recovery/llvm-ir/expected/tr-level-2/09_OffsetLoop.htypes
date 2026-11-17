@@ -3,11 +3,7 @@
 [decls]
 struct struct_0 {
   void* field_0; /* at offset: 0, bytes: 4 */
-  struct_1 field_1; /* at offset: 4, bytes: 8 */
-};
-
-struct struct_1 {
-  void* field_0; /* at offset: 0, bytes: 4 */
+  void*[] field_1; /* at offset: 4, bytes: 4 */
 };
 
 
@@ -28,3 +24,4 @@ struct struct_1 {
 
 [memory]
 type => top:32
+

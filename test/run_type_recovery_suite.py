@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -111,6 +112,44 @@ def run_command(
     return process, format_log_section(title, command, process)
 
 
+def resolve_prep_program(
+    prep: dict,
+    manifest_dir: Path,
+    project_root: Path,
+    env: dict[str, str],
+) -> str:
+    """Pick the compiler/opt used by source_prep.
+
+    Candidates come from ``binaries`` (new) or ``binary`` (legacy), in order.
+    ``NOTDEC_TEST_CLANG`` overrides them so one machine can point the suite at a
+    locally built clang; the absolute path is what the manifest previously
+    hard-coded, which made the suite fail on any machine without clang-14.
+    """
+    candidates = prep.get("binaries")
+    if candidates is None:
+        candidates = prep.get("binary")
+    if isinstance(candidates, str):
+        candidates = [candidates]
+    override = env.get("NOTDEC_TEST_CLANG")
+    if override:
+        candidates = [override, *(candidates or [])]
+    for candidate in candidates or []:
+        expanded = expand_template(candidate, manifest_dir, project_root, manifest_dir)
+        if os.sep in expanded or "/" in expanded:
+            path = Path(expanded)
+            if path.is_file() and os.access(path, os.X_OK):
+                return str(path)
+            continue
+        found = shutil.which(expanded)
+        if found:
+            return found
+    raise RuntimeError(
+        "no usable source_prep program; tried "
+        + ", ".join(candidates or [])
+        + " (set NOTDEC_TEST_CLANG to override)"
+    )
+
+
 def resolve_oracle(manifest: dict, case: dict) -> dict:
     oracle = dict(manifest.get("oracle", {}))
     oracle.update(case.get("oracle", {}))
@@ -137,7 +176,7 @@ def prepare_case_input(
 
     if kind == "clang-ir":
         command = [
-            prep["binary"],
+            resolve_prep_program(prep, manifest_dir, project_root, env),
             *expand_args(
                 prep.get("args", []),
                 manifest_dir=manifest_dir,
@@ -149,8 +188,11 @@ def prepare_case_input(
             str(prepared_input),
         ]
     elif kind == "strip-debug":
+        # Keep the historical opt default when the manifest does not name one.
+        if prep.get("binaries") is None and prep.get("binary") is None:
+            prep = {**prep, "binaries": ["opt-14", "opt"]}
         command = [
-            prep.get("binary", "opt-14"),
+            resolve_prep_program(prep, manifest_dir, project_root, env),
             *expand_args(
                 prep.get("args", ["-strip-debug", "-S"]),
                 manifest_dir=manifest_dir,
