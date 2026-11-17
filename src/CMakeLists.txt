@@ -116,6 +116,9 @@ add_library(notdec-core STATIC
 	Passes/evm/guard/PayabilityGuardPass.cpp
 	Passes/evm/guard/SolidityRevertPass.cpp
 	Passes/evm/storage/EvmStorageHighLevelRewritePass.cpp
+	Passes/evm/storage/StorageBytesRewrite.cpp
+	Passes/evm/storage/StoragePackedRewrite.cpp
+	Passes/evm/storage/StorageRewriteSupport.cpp
 	Passes/evm/support/HTypeBufferView.cpp
 	Passes/evm/support/HTypeStoreEvidence.cpp
 	Passes/evm/support/PublicEntryConstants.cpp
