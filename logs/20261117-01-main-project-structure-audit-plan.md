@@ -307,3 +307,45 @@ E 依赖 D 的最终路径；F 收尾。E 批最大，必要时再拆成 E1（ml
   文件做 record id 规范化（迭代哈希指纹 + block 排序）后再比，脚本见
   `/tmp/verify-artifacts.py` 与 `/tmp/normalize_htypes.py`（后续可移到 `scripts/`）。
 
+
+### B EVM 重复 helper 合并（`70737bce`）
+
+实现：
+
+- `detail::isCurrentCalldataPointer`：新增于 `SolidityPatternUtils.h`，实现在
+  `SolidityPatterns.cpp`；删除 `AbiDecodeResultPass.cpp`、`AbiDecoderHelperRenamePass.cpp`
+  的两份本地副本。
+- `getCalldataArg` 的三份本地副本全部改调 `detail::getEvmCalldataArgument`；
+  `EvmCalldataAccessPass` 里那个其实是“允许重写的 calldata 根”，改名为
+  `getCalldataRootToRewrite` 并注释区别。
+- 删除重复的 `getUInt64Constant`（`MemoryBufferAnalysis.cpp`、`EvmCalldataAccessPass.cpp`）、
+  `getUInt64FromConstant`（`HTypeStoreEvidence.cpp`）、`getRewriteKindCode`
+  （`CheckedBoundsPass.cpp`）、`isFreeMemoryPointerLoad` / `isZero`
+  （`MemoryBufferAnalysis.cpp`），统一走 `detail::` 版本。
+- `AbiDecoderHelperRenamePass.cpp` 的 `valueDependsOn` 改调 `detail::dependsOnValue`，
+  `isConstantValue` 改调 `detail::isConstantIntValue`。
+- `MemoryBufferAnalysis.cpp` 保留本文件更严格的地址判定，但把名字改成
+  `isSamePointerValue` / `getDirectOffsetFromBase` 并写清与 `detail::` 版本的差异，
+  避免同名不同义。
+- `KIND_*` 元数据键统一为头文件里的 `inline constexpr llvm::StringLiteral`：
+  `SolidityPatterns.h`（原 extern + `SolidityPatterns.cpp` 定义）、
+  `StackAlloca.h`、`AllocAnnotator.h`。
+
+与计划的偏差：
+
+- `valueDependsOn` 与 `dependsOnValue` 的深度预算是 9 层 vs 8 层（前者用 `Depth > 8`，
+  后者用 `Depth == 0`）。合并后统一为 8 层；EVM pattern suite 的 96/7 通过数与
+  1112 个 rewrite marker、`cpp_marker_mapping: matched` 均与基线一致，产物逐字节相同，
+  因此按等价处理。若以后出现 9 层表达式相关的漏匹配，再单独调整预算。
+- `isCalldataAddress`/`isCalldataLoad` 在 `CheckedBoundsMatchers.cpp`（结构化判定“任意
+  calldata 根”）与 `AbiDecoderHelperRenamePass.cpp`（追踪指定根）语义不同，本轮不合并，
+  留给 E 批拆分时统一命名。
+
+验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest --test-dir build -j4`：9 个失败，与基线相同。
+- 产物等价：643 个稳定产物逐字节相同。
+- `python3 test/run_evm_solidity_patterns_suite.py ... --inline`：96 passed / 7 failed，
+  `unmapped_rewrite_kinds: 0`，`cpp_marker_mapping: matched`；
+  `python3 scripts/audit-checked-bounds.py --fail-on-mismatch <case>`：matched。
