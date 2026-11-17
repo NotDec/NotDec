@@ -1,11 +1,11 @@
 enable_testing()
 
 add_executable(
-	MLsubGeneratorTest
-	MLsubGeneratorTest.cpp
+	ConstraintsGeneratorTest
+	ConstraintsGeneratorTest.cpp
 )
 target_link_libraries(
-	MLsubGeneratorTest
+	ConstraintsGeneratorTest
 	GTest::gtest_main
 	notdec-core
 )
@@ -21,5 +21,5 @@ target_link_libraries(
 )
 
 include(GoogleTest)
-gtest_discover_tests(MLsubGeneratorTest)
+gtest_discover_tests(ConstraintsGeneratorTest)
 gtest_discover_tests(TypeBuilderTest)
