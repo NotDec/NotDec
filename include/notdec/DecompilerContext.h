@@ -1,12 +1,12 @@
 #ifndef _NOTDEC_CONTEXT_H_
 #define _NOTDEC_CONTEXT_H_
 
-#include <map>
-#include <vector>
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
 
-#include "llvm/IR/IRBuilder.h"
-#include "llvm/IR/LLVMContext.h"
-#include "llvm/IR/Module.h"
+#include <memory>
+#include <string>
+#include <vector>
 
 namespace notdec {
 
@@ -28,12 +28,9 @@ struct Options {
 struct DecompilerContext {
   Options opt;
   llvm::LLVMContext context;
-  llvm::IRBuilder<> builder;
   std::unique_ptr<llvm::Module> mod;
-  std::map<std::string, llvm::Value *> namedValues;
   DecompilerContext(std::string name, Options opt)
-      : opt(opt), context(), builder(context),
-        mod(new llvm::Module(name, context)) {}
+      : opt(opt), context(), mod(new llvm::Module(name, context)) {}
 
   llvm::Module &getModule() { return *mod; }
   bool hasModule() { return mod != nullptr; }

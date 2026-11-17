@@ -122,12 +122,9 @@ struct DecompileConfig {
   std::string HTypeDumpPath;
   notdec::Options Opts;
   ::notdec::llvm2c::Options llvm2cOpt;
-  llvm::GlobalVariable *SP = nullptr;
-  llvm::GlobalVariable *Mem = nullptr;
 
   PassEnv PE;
 
-  void find_special_gv();
   void build_passes(int level) {
     bool EmitTRInputIR = !Opts.emitTRInputIR.empty();
     bool FrozenTRInputIR = Opts.frozenTRInputIR;

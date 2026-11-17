@@ -41,7 +41,6 @@
 #include <llvm/Support/JSON.h>
 
 
-#include "TypeRecovery/mlsub/MLsubGraph.h"
 #include "TypeRecovery/mlsub/MergePolicyEval.h"
 #include "binarysub/EventLog.h"
 #include "binarysub/PNDiff.h"
@@ -221,7 +220,6 @@ struct BoundOriginTable {
 struct ConstraintsGenerator {
   long PointerSize = 0;
   std::string Name;
-  // ConstraintGraph CG;
   PNIGraph PG;
   const std::set<llvm::Function *> &SCCs;
   int lvl = 0;

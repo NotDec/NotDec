@@ -56,7 +56,6 @@
 #include "TypeRecovery/mlsub/MLsubGenerator.h"
 #include "TypeRecovery/mlsub/PolymorphicMarking.h"
 #include "Utils/Utils.h"
-#include "notdec-wasm2llvm/utils.h"
 
 #ifdef NOTDEC_ENABLE_LLVM2C
 #include "notdec-backends/Solidity/Backend.h"
@@ -66,7 +65,6 @@
 
 namespace notdec::passes {
 
-using notdec::frontend::wasm::MEM_NAME;
 
 using namespace llvm;
 
@@ -251,48 +249,6 @@ struct HTypeDumpPass : PassInfoMixin<HTypeDumpPass> {
 
   static bool isRequired() { return true; }
 };
-
-// Function Pass example
-struct HelloWorld : PassInfoMixin<HelloWorld> {
-  // Main entry point, takes IR unit to run the pass on (&F) and the
-  // corresponding  pass manager (to be queried if need be)
-  PreservedAnalyses run(Function &F, FunctionAnalysisManager &) {
-    errs() << "(llvm-tutor) Hello from: " << F.getName() << "\n";
-    errs() << "(llvm-tutor)   number of arguments: " << F.arg_size() << "\n";
-    for (BasicBlock &bv : F) {
-      bv.printAsOperand(errs());
-      errs() << '\n';
-      for (Instruction &i : bv) {
-        i.printAsOperand(errs());
-        errs() << '\n';
-      }
-    }
-    return PreservedAnalyses::all();
-  }
-
-  // Without isRequired returning true, this pass will be skipped for functions
-  // decorated with the optnone LLVM attribute. Note that clang -O0 decorates
-  // all functions with optnone.
-  static bool isRequired() { return true; }
-};
-
-// Module Pass example
-struct HelloModule : PassInfoMixin<HelloModule> {
-  PreservedAnalyses run(Module &F, ModuleAnalysisManager &) {
-    errs() << "(llvm-tutor) Hello Module: " << F.getName() << "\n";
-    return PreservedAnalyses::all();
-  }
-  static bool isRequired() { return true; }
-};
-
-void DecompileConfig::find_special_gv() {
-  for (GlobalVariable &gv : Mod.globals()) {
-    if (gv.getName() == MEM_NAME) {
-      Mem = &gv;
-    }
-  }
-  SP = StackPointerFinderAnalysis::find_stack_ptr(Mod);
-}
 
 void PassEnv::add_pre_type_recovery_passes() {
   FunctionPassManager FPM = buildFunctionOptimizations();

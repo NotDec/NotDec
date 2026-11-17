@@ -107,7 +107,6 @@ add_library(notdec-core STATIC
 	Passes/evm/solidity-patterns/SelectorEntryMatchers.cpp
 	Passes/evm/solidity-patterns/SelectorEntryOutliningPass.cpp
 	Passes/evm/solidity-patterns/SolidityRevertPass.cpp
-	Utils/Utils.cpp
 )
 
 # 主项目源码里有一部分类型恢复和 pass 逻辑直接复用了 llvm2c 的头文件类型，

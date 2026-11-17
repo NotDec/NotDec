@@ -14,6 +14,7 @@
 #include <llvm/IR/Value.h>
 #include <llvm/Support/Casting.h>
 #include <llvm/Support/raw_ostream.h>
+#include <set>
 #include <type_traits>
 #include <utility>
 #include <vector>

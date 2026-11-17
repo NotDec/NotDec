@@ -16,13 +16,14 @@
 #include "notdec/TypeRecovery/mlsub/PolymorphicMarking.h"
 #include "notdec/TypeRecovery/mlsub/Metadata.h"
 #include "notdec/TypeRecovery/mlsub/PolymorphicPositions.h"
-#include "notdec/TypeRecovery/mlsub/TypeBuilder.h"
+#include "binarysub/TypeBuilder.h"
 #include "notdec/TypeRecovery/LowTy.h"
-#include "notdec/Utils/SingleNodeSCCIterator.h"
 #include "notdec/Utils/Utils.h"
 
 #include <cassert>
 #include <execinfo.h>
+#include <llvm/IR/AssemblyAnnotationWriter.h>
+#include <llvm/Support/GraphWriter.h>
 #include <llvm/ADT/MapVector.h>
 #include <llvm/ADT/SmallPtrSet.h>
 #include <llvm/ADT/SmallVector.h>

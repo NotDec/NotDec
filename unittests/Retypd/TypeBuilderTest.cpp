@@ -1,4 +1,4 @@
-#include "TypeRecovery/mlsub/TypeBuilder.h"
+#include "binarysub/TypeBuilder.h"
 #include "binarysub/binarysub-primitive-semantics.h"
 #include "binarysub/binarysub.h"
 #include <gtest/gtest.h>
