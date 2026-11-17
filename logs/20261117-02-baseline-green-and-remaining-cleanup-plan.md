@@ -239,3 +239,33 @@ Assertion `OpInd >= 0 && ... && User->getOperand(OpInd) == *V &&
 `cmake --build build --target notdec -j16` 通过；`ctest -j4` 50/53（同一组 3 个已知失败）；
 `scripts/compare-workdir-artifacts.py /tmp/base-p3 build/test/artifacts`
 —— **670 个稳定产物逐字节相同**，说明拆分未改变任何重写行为。
+
+### 5.6 MLsubCheckpoint 按方向与支撑层拆分（`af864d2f`）
+
+`src/TypeRecovery/mlsub/MLsubCheckpoint.cpp`（1,675 行）按“支撑 / 写 / 读 / 配置”拆成：
+
+- `MLsubCheckpointSupport.cpp`（222 行）：计时（`CheckpointTiming`、`startCheckpointTiming`、
+  `printCheckpointTiming`）、`checkpointPath`/`sha256`/`renderModule`/`renderType`、
+  文件读写、`makeValueSelector`/`sameExtValue`、`stableFunctionList`。
+- `MLsubCheckpointWrite.cpp`（551 行）：`ValueCatalog`/`RootCatalog`、`BinaryWriter`、
+  `collectPNDiffState`/`collectSemanticState`、`writeSemanticState`/`writePNDiffState`、
+  `buildManifest`、`savePostConstraintState`。
+- `MLsubCheckpointRead.cpp`（718 行）：`BinaryReader`、`readSemanticState`/`readPNDiffState`、
+  `addReturnCandidates`、`resolveValueSelectors`、`readManifest`/`manifestInteger`/
+  `manifestString`/`validateManifest`、`rootAt`/`valueAt`、`restorePNDiffState`、
+  `loadPostConstraintState`。
+- `MLsubCheckpointConfig.cpp`（167 行）：`RecoveryConfigKind`/`RecoveryConfigSwitch`、
+  `kRecoveryConfigSwitches`、`recoveryConfigValue`、`checkpointConfigurationDigest`。
+- `MLsubCheckpointInternal.h`（273 行）：格式版本/魔数/文件名常量、`CheckpointFailure`/
+  `CheckpointTiming`、helper 声明、`ValueSelector`、`Saved*`/`Loaded*` 结构体；
+  命名空间 `notdec::mlsub::checkpoint_detail`，仅目录内使用、不安装。
+
+各块是原样搬移，只改了命名空间包装和 `eraseDeadTree` 式的默认参数位置（本轮没有默认参数改动；
+`sortBySelector` 模板留在写侧）。验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest -j4` 50/53（同 3 个已知失败），670 个稳定产物与拆分前逐字节相同。
+- checkpoint 往返显式验证：stage A `--emit-tr-input-ir`，然后同一份 frozen IR 分别跑
+  直接编译、`--emit-post-constraint-state`、`--load-post-constraint-state`；
+  两次 `.htypes` 与直接编译**逐字节相同**，checkpoint 目录含
+  `input.ll/input.bc/simple-type-graph.bin/value-mapping.bin/pndiff-state.bin/manifest.json`。
