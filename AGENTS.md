@@ -68,3 +68,7 @@ cmake --build build --target all
 - native bin2llvm：先读 `external/NotDec-bin2llvm/AGENTS.md` 及其 `DEBUG.md`。
 
 本文件涉及的规则或阅读入口变化时同步更新。
+
+## legacy
+
+2026年11月17日 由pc这台机器，同路径（/sn640/NotDec）迁移到本机，后续开发都在本机进行。需要的文件可以继续同路径迁移到本机。
