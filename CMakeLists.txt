@@ -220,6 +220,17 @@ if(NOTDEC_ENABLE_BINARYSUB_FIELD_ORIGINS)
 endif()
 add_subdirectory(external/binarysub)
 
+# The submodule SysY suites compile their corpus with clang; this repo ships one
+# under the local LLVM install, and some machines have no system clang at all.
+# Submodules receive it as NOTDEC_TEST_CLANG and pass it to make.
+set(NOTDEC_TEST_CLANG "" CACHE FILEPATH
+	"clang used by the submodule test suites (default: the bundled LLVM clang)")
+if (NOT NOTDEC_TEST_CLANG AND EXISTS "${LT_LLVM_INSTALL_DIR}/bin/clang")
+	set(NOTDEC_TEST_CLANG "${LT_LLVM_INSTALL_DIR}/bin/clang" CACHE FILEPATH
+		"clang used by the submodule test suites (default: the bundled LLVM clang)"
+		FORCE)
+endif ()
+
 if (NOTDEC_ENABLE_WASM)
 	add_subdirectory(external/NotDec-wasm2llvm)
 	
