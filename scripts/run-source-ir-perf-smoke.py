@@ -25,7 +25,7 @@ from typing import Any
 SCRIPT_DIR = Path(__file__).resolve().parent
 PROJECT_ROOT = SCRIPT_DIR.parent
 DEFAULT_BENCH_ROOT = Path("/sn640/NotDec-Exp/Bench2/source-ir/ir")
-DEFAULT_NOTDEC = PROJECT_ROOT / "build-relwithdebinfo-20260731/bin/notdec"
+DEFAULT_NOTDEC = PROJECT_ROOT / "build/bin/notdec"
 DEFAULT_LLVM_AS = PROJECT_ROOT / "llvm-22.1.0.obj/bin/llvm-as"
 DEFAULT_CASES = ("fortune", "ffplay", "vsftpd", "ngircd", "memcached")
 

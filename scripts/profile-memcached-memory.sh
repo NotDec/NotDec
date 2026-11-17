@@ -11,7 +11,7 @@ SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" &>/dev/null && pwd)
 PROJECT_ROOT=$(dirname "${SCRIPT_DIR}")
 
 DEFAULT_INPUT="/tmp/notdec-memcached-stage-b-20260801.bc"
-DEFAULT_NOTDEC="${PROJECT_ROOT}/build-relwithdebinfo-20260731/bin/notdec"
+DEFAULT_NOTDEC="${PROJECT_ROOT}/build/bin/notdec"
 DEFAULT_THRESHOLD_GIB=16
 DEFAULT_THREADS=1
 JEMALLOC_PATH="/usr/lib/x86_64-linux-gnu/libjemalloc.so.2"
