@@ -91,6 +91,8 @@ add_library(notdec-core STATIC
 	Passes/MemOpMatcher.cpp
 	Passes/ReorderBlocks.cpp
 	Passes/AllocAnnotator.cpp
+	Passes/UndoInstCombine.cpp
+	Passes/output/DecodeOutput.cpp
 	# EVM passes, grouped by the IR fact they recover.
 	Passes/evm/abi/AbiDecodeResultPass.cpp
 	Passes/evm/abi/AbiDecoderHelperRenamePass.cpp
@@ -104,6 +106,10 @@ add_library(notdec-core STATIC
 	Passes/evm/entry/SelectorEntryMatchers.cpp
 	Passes/evm/entry/SelectorEntryOutliningPass.cpp
 	Passes/evm/guard/CheckedBoundsMatchers.cpp
+	Passes/evm/guard/CheckedBoundsArithmeticMatchers.cpp
+	Passes/evm/guard/CheckedBoundsSignedMatchers.cpp
+	Passes/evm/guard/CheckedBoundsArrayMatchers.cpp
+	Passes/evm/guard/CheckedBoundsAllocationMatchers.cpp
 	Passes/evm/guard/CheckedBoundsPass.cpp
 	Passes/evm/guard/PayabilityGuardMatchers.cpp
 	Passes/evm/guard/PayabilityGuardPass.cpp
