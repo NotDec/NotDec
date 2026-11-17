@@ -201,14 +201,23 @@ option(NOTDEC_ENABLE_WASM "Enable wasm decompilation support." ON)
 option(NOTDEC_ENABLE_LLVM2C "Enable notdec llvm2c backend." ON)
 option(NOTDEC_ENABLE_BINARYSUB_PARALLEL
 	"Enable oneTBB based parallel binarysub bulk simplifier." ON)
+# Field provenance is on by default: the type-recovery diagnostics log origin
+# ids, and the saved experiment builds all used this setting. Passing
+# -DNOTDEC_ENABLE_BINARYSUB_FIELD_ORIGINS=OFF restores the lean layout.
 option(NOTDEC_ENABLE_BINARYSUB_FIELD_ORIGINS
-	"Enable binarysub per-field origin carriage (field-level provenance)." OFF)
+	"Enable binarysub per-field origin carriage (field-level provenance)." ON)
 # TODO add tests
 
 set(BINARYSUB_ENABLE_TBB_PARALLEL ${NOTDEC_ENABLE_BINARYSUB_PARALLEL}
 	CACHE BOOL "Enable oneTBB based parallel bulk simplifier" FORCE)
 set(BINARYSUB_ENABLE_FIELD_ORIGINS ${NOTDEC_ENABLE_BINARYSUB_FIELD_ORIGINS}
 	CACHE BOOL "Enable per-field origin carriage" FORCE)
+# Field provenance is stamped through the bound-origin channel, so compile the
+# latter in whenever the former is on; BOUND can still be enabled on its own.
+if(NOTDEC_ENABLE_BINARYSUB_FIELD_ORIGINS)
+	set(BINARYSUB_ENABLE_BOUND_ORIGINS ON
+		CACHE BOOL "Enable per-bound origin tracking" FORCE)
+endif()
 add_subdirectory(external/binarysub)
 
 if (NOTDEC_ENABLE_WASM)

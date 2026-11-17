@@ -1225,6 +1225,7 @@ struct ConstraintsGenerator {
         if (Members.size() > MemberCap) {
           Extra += " +" + std::to_string(Members.size() - MemberCap);
         }
+#ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
         {
           // Every bound carries the origin ids that were active when it was
           // added (parallel vectors maintained by binarysub), so the operation
@@ -1296,6 +1297,7 @@ struct ConstraintsGenerator {
             Extra += " +" + std::to_string(VS->lowerBounds.size() - Samples);
           }
         }
+#endif
         Extra += " lb_bounds=[";
         constexpr std::size_t LbCap = 40;
         std::size_t ShownLb = 0;
