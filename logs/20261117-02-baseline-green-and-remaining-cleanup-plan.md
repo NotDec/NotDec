@@ -167,3 +167,44 @@ storage/ABI 系列 pass 在 9 月至 10 月有多次行为调整，`#48`/`#52` �
 - llvm-ir 22 passed、evm 16 passed。
 - `./build/bin/TypeBuilderTest`：9 passed。
 - `ctest --test-dir build -j4`：50 passed / 4 failed，只剩 #1/#4/#5/#9（子模块项）。
+
+### 5.3 P2 子模块测试基础设施（`0206ee0d` + 子模块 `e554e4b`/`b384f3a`）
+
+1. **顶层给子模块测试提供编译器**（`CMakeLists.txt`）：新增 cache 变量
+   `NOTDEC_TEST_CLANG`，未指定时若 `${LT_LLVM_INSTALL_DIR}/bin/clang` 存在就取它，
+   再传给 `add_subdirectory(external/NotDec-*)`。
+2. **llvm2c sysy**（`external/NotDec-llvm2c`，`e554e4b`）：
+   - `test/sysy/Makefile`：`CLANG ?= clang-14`、`LLVM2C ?= $(current_dir)/../../build/bin/notdec-llvm2c`；
+   - `test/sysy/CMakeLists.txt`：把 `CLANG=${NOTDEC_TEST_CLANG}` 和
+     `LLVM2C=$<TARGET_FILE:notdec-llvm2c-exe>` 传给 make；
+   - `test/phi_demote_htypes_smoke.py`：补 `--work-dir <tmp>/notdec-workdir`，不再在
+     `test/type-recovery/llvm-ir/cases/` 旁生成 `09_OffsetLoop.ll.notdec/`。
+3. **wasm2llvm sysy**（`external/NotDec-wasm2llvm`，`b384f3a`）：
+   `CLANG ?= clang-14`、`WASI_CLANG ?= /opt/wasi-sdk-20.0/bin/clang`，`sylib.ll` 规则改用
+   `$(CLANG)`；CMake 在 wasi-sdk clang 不存在时 `message(STATUS ...)` 并 `return()`，
+   不再注册一个必然因环境失败测试（本机即此情形）。
+
+验证：`cmake -S . -B build -G Ninja` 输出
+`-- skipping sysy-tests: wasi-sdk clang not found at /opt/wasi-sdk-20.0/bin/clang`；
+ctest 从 54 项变为 53 项。
+
+#### 5.3.1 发现的真实问题（暂停项）
+
+llvm2c sysy 现在能真正跑起来了，并在 `04_arr_defn3` 上暴露一个**产品崩溃**：
+
+```
+notdec-llvm2c: .../Interface/ExtValuePtr.cpp:300: canonicalizeExtValue(...):
+Assertion `OpInd >= 0 && ... && User->getOperand(OpInd) == *V &&
+"llvmValue2ExtVal: constant not used by user"' failed.
+```
+
+调用栈：`ExprBuilder::visitConstant`（StructuralAnalysis.cpp:2952）→
+`ExprBuilder::getType`（StructuralAnalysis.h:311）→ `getExtValuePtr` →
+`canonicalizeExtValue`。即单个常量被记录成某个 User 的操作数，但实际
+`User->getOperand(OpInd)` 不是它。触发输入是 clang 22 编出的 opaque-pointer IR
+（旧 clang-14 路径从未在 LLVM 22 下跑过，所以这是该套件的首次真实执行）。
+
+按本轮范围（不改子模块产品行为），此问题只记录不修：需要单独定位是谁记录了错误的
+`User/OpInd`（大概率在 `StructuralAnalysis` 的常量登记或某个 fold 之后没有更新），
+属于 llvm2c 的跟进项。因此 ctest 当前为 50/53：`#5`/`#9`（既有的结构器期望漂移，见
+§5.1）加上这一条 `sysy-tests`。
