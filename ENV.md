@@ -21,8 +21,6 @@
 | `NOTDEC_MERGE_SCOPE_MODE` | `skip`（默认，拒绝匹配函数里的所选策略合并）/`strict`（只对 `local-subtype`/`reverse-edge` 生效：在这些函数里强制 round-one 证据闸门，等价于局部打开 `NOTDEC_TWO_ROUND_MERGE`；其它策略按 skip） |
 | `NOTDEC_MERGE_SCOPE_SLOTS` | 只在 `NOTDEC_MERGE_SCOPE_POLICIES` 含 `call-slot` 时生效；逗号分隔的 slot 模式：`argN`/`ret`，支持 `*`/`?`，裸数字 `N` 等价 `argN`；不设 = 所有 slot（整函数语义） |
 | `NOTDEC_MERGE_SCOPE_DIAG` | `=1` 打印每条被跳过的合并（策略、函数、vs# id） |
-| `NOTDEC_AUTOSCOPE_THRESHOLD` | `>0` 打开单遍函数级字段预算：同函数 local-subtype 合并时，两侧 `TMemObject` 字段名 hash 去重数超过 N，就把该函数标记为超预算，之后该函数的所有 local-subtype 合并都拒绝；默认 `0` = 关。注意这是单遍近似，不是两遍 auto-scope 的精确等价 |
-| `NOTDEC_AUTOSCOPE_DIAG` | `=1` 打印每个触发预算的函数、字段数与阈值 |
 
 ## 调用槽候选
 

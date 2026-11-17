@@ -6,15 +6,15 @@
 
 ## 0 先行 ablation：native 的时间回归来自两轮合并
 
-Bench2 的 native 配置相对 default 只差三处：`NOTDEC_TWO_ROUND_MERGE=1`（default 为 0）、`NOTDEC_AUTOSCOPE_THRESHOLD=100`（default 不设）和桥接后的 1024 字节布局折叠。在同一个当前二进制、同一输入、`NOTDEC_POLYMORPHIC_FUNCTIONS=1` + `NOTDEC_DISABLE_SHARED_COALESCE_MEMO=1` 下做 2x2 消融（手动运行 `microsub2.exe`，`/usr/bin/time -f '%e %M'`，wall 秒 / 峰值 RSS KB）：
+Bench2 的 native 配置相对 default 只差两处：`NOTDEC_TWO_ROUND_MERGE=1`（default 为 0）和桥接后的 1024 字节布局折叠。在同一个当前二进制、同一输入、`NOTDEC_POLYMORPHIC_FUNCTIONS=1` + `NOTDEC_DISABLE_SHARED_COALESCE_MEMO=1` 下做对照（手动运行 `microsub2.exe`，`/usr/bin/time -f '%e %M'`，wall 秒 / 峰值 RSS KB）：
 
-| case | default（two-round 0，无 autoscope） | autoscope 100（two-round 0） | two-round 1（无 autoscope） | native（two-round 1 + autoscope 100） |
-| --- | ---: | ---: | ---: | ---: |
-| O2/printenv | 2.61 / 191524 | 2.80 / 191412 | 12.16 / 201320 | 12.94 / 201276 |
-| O0/chcon | 5.22 / 245132 | 5.59 / 245408 | 5.50 / 245700 | 5.12 / 245620 |
-| O2/csplit | 6.70 / 400904 | 7.78 / 403544 | 90 s 超时 / 324428 | 90 s 超时 / 332384 |
+| case | default（two-round 0） | two-round 1 |
+| --- | ---: | ---: |
+| O2/printenv | 2.61 / 191524 | 12.16 / 201320 |
+| O0/chcon | 5.22 / 245132 | 5.50 / 245700 |
+| O2/csplit | 6.70 / 400904 | 90 s 超时 / 324428 |
 
-结论：autoscope 100 不是时间回归的来源；**两轮合并开关是**。O2/csplit 在 native 记录里是 1147.46 s / 5.0 GB RSS，default 是 5.7 s；O2/printenv 这种 131 个函数的小二进制也从 2.6 s 涨到 12.9 s。O0/chcon 在今天的二进制上四个臂都在 5 s 左右，说明 log 105 的 chcon 病理已经被后续改动/autoscope 消掉，不能再拿 chcon 当两轮合并的代表。
+结论：**两轮合并开关是时间回归的来源**。O2/csplit 在 native 记录里是 1147.46 s / 5.0 GB RSS，default 是 5.7 s；O2/printenv 这种 131 个函数的小二进制也从 2.6 s 涨到 12.9 s。O0/chcon 在今天的二进制上四个臂都在 5 s 左右，说明 log 105 的 chcon 病理已经被后续改动消掉，不能再拿 chcon 当两轮合并的代表。
 
 两轮合并的代价不在“二进制字节数”，而在 round one 推迟的候选对数量：O2/printenv 的 `NOTDEC_TWO_ROUND_DIAG=1` 显示 `refused-round-one=71940 deferred=71940 accepted=4`，round two 只真正考虑 159 对。也就是说，一个 131 函数的小二进制可以积累 7 万条推迟对，而真正需要 round two 的只有 159 条。O2/csplit 只有 183 个函数、2713 条 IR 指令，却是最慢的 case；所以按二进制/IR 的**字节或指令总数**设阈值抓不到 csplit 和 printenv，抓不到真正的成本项。
 

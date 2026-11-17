@@ -5539,39 +5539,6 @@ ConstraintsGenerator::getVariableOwningFunction(SimpleType Ty) const {
   return getExtValueFunction(*Val);
 }
 
-void ConstraintsGenerator::addFieldLabelHashes(
-    SimpleType Ty, std::unordered_set<std::uint64_t> &Hashes,
-    std::size_t Limit) const {
-  if (Ty == nullptr || Hashes.size() > Limit) {
-    return;
-  }
-  auto Resolved = binarysub::resolve_variable(Ty);
-  auto *Var = Resolved ? Resolved->getAsVariableState() : nullptr;
-  if (Var == nullptr) {
-    return;
-  }
-  auto Collect = [&](const std::vector<SimpleType> &Bounds) {
-    for (const auto &Bound : Bounds) {
-      if (Hashes.size() > Limit) {
-        return;
-      }
-      auto BoundResolved = binarysub::resolve_variable(Bound);
-      auto *Mem = BoundResolved ? BoundResolved->getAsTMemObject() : nullptr;
-      if (Mem == nullptr) {
-        continue;
-      }
-      for (const auto &[FieldName, FieldTy] : Mem->fields) {
-        Hashes.insert(std::hash<std::string>{}(FieldName));
-        if (Hashes.size() > Limit) {
-          return;
-        }
-      }
-    }
-  };
-  Collect(Var->lowerBounds);
-  Collect(Var->upperBounds);
-}
-
 binarysub::expected<bool, binarysub::Error>
 ConstraintsGenerator::shouldMergeSameFunctionStructPtrSubtype(
     SimpleType LHS, SimpleType RHS) const {
@@ -5621,35 +5588,6 @@ ConstraintsGenerator::shouldMergeSameFunctionStructPtrSubtype(
     return false;
   }
   ++LocalSubtypeSameFunctionCandidates;
-  // Native single-pass analogue of the two-pass auto-scope: a function whose
-  // local-subtype merge would combine more than N distinct field labels is
-  // marked, and every later local-subtype merge in that function is refused.
-  if (AutoScopeEnabled) {
-    auto It = AutoScopeExceeded.find(LHSFunc);
-    if (It != AutoScopeExceeded.end() && It->second) {
-      ++AutoScopeSkips;
-      return false;
-    }
-    std::unordered_set<std::uint64_t> Hashes;
-    Hashes.reserve(static_cast<std::size_t>(AutoScopeThreshold) + 2);
-    addFieldLabelHashes(LHS, Hashes, AutoScopeThreshold);
-    addFieldLabelHashes(RHS, Hashes, AutoScopeThreshold);
-    const std::size_t Count = Hashes.size();
-    std::size_t &Max = AutoScopeMaxFields[LHSFunc];
-    if (Count > Max) {
-      Max = Count;
-    }
-    if (Max > AutoScopeThreshold) {
-      AutoScopeExceeded[LHSFunc] = true;
-      ++AutoScopeTriggers;
-      if (std::getenv("NOTDEC_AUTOSCOPE_DIAG") != nullptr) {
-        llvm::errs() << "[autoscope] function=" << LHSFunc->getName()
-                     << " fields=" << Max << " threshold="
-                     << AutoScopeThreshold << " -> skip\n";
-      }
-      return false;
-    }
-  }
   // 20261021-195 experiment aid: see mergeVetoValuePatterns().
   {
     const bool LVeto = mergeVetoValueMatch(LHS);
