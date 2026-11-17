@@ -349,3 +349,49 @@ E 依赖 D 的最终路径；F 收尾。E 批最大，必要时再拆成 E1（ml
 - `python3 test/run_evm_solidity_patterns_suite.py ... --inline`：96 passed / 7 failed，
   `unmapped_rewrite_kinds: 0`，`cpp_marker_mapping: matched`；
   `python3 scripts/audit-checked-bounds.py --fail-on-mismatch <case>`：matched。
+
+### C CLI 拆分（`36d2890f`）
+
+实现：
+
+- `src/NotDec.cpp` 删除，入口改为 `src/main.cpp`（约 120 行，只做 parse → validate →
+  context → pipeline → output 的串联）。
+- 新增 `include/notdec/cli/{Options,OptionsValidation,InputLoader,OutputWriter}.h` 与
+  `src/cli/` 下同名实现：
+  - `Options.cpp`：全部 `cl::opt`/`cl::list`/`cl::alias` 定义
+    （含 `notdec-wasm2llvm/commandlines.def`、`notdec-llvm2c/Commandlines.def` 的 include，
+    这两个 def 必须在同一个 TU 里，否则会重复注册全局选项），以及
+    `configureWorkDirLLVMReports` 和 `llvm2cOptions()` 桥接。
+  - `OptionsValidation.cpp`：把 `main` 里的交叉校验、`DecompileConfig::build_passes` 里的
+    `--dump-htypes`/`--merge-eval-dir`/`.sol` 的 tr-level 校验集中成
+    `validateOptions()`，返回错误字符串（不带 `Error: ` 前缀），不再 `std::abort()`。
+  - `InputLoader.cpp`：`.ll/.bc/.wasm/.wat` 分流；`.wasm` 与 `.wat` 共用一份
+    `DriverOptions::WasmOpts`，删掉原来两份相同的 Options 构造。
+  - `OutputWriter.cpp`：`.ll/.bc` 写出，删掉原来两份相同的 `raw_fd_ostream` 打开与报错；
+    `.c/.sol` 仍是后端 pass 直接写文件，这里直接成功返回。
+- `PassEnv::build_passes` 的 8 个位置参数改为 `PipelineOptions`（`PassManager.h`），
+  `PassEnv`/`DecompileConfig` 的 `build_passes` 改为返回 `bool` + 错误字符串；
+  `TargetArch::Other` 的 HType dump/merge eval 也从 abort 改为正常报错。
+- `notdec::cli::DriverOptions` 统一承载 `InputPath`/`OutputPath`/`HTypeDumpPath`/
+  `notdec::Options`/workdir 覆盖项/wasm 选项，`main` 不再直接碰 cl::opt 全局。
+
+与计划的偏差：
+
+- CLI 校验现在全部发生在加载输入之前。旧代码里 `--frozen-tr-input-ir` 的 suffix 校验
+  （`NotDec.cpp:393-411`）在创建 workdir/注册 primitive lattice 之后才跑；现在提前。
+  对外只是错误出现时机变早、且从 abort 变成 `return 1`，产物不受影响。
+- `#ifdef NOTDEC_ENABLE_WASM` 下的 `free_buffer()` 和 `getWasmOptions` 在选项定义 TU 内，
+  关掉 wasm 时入口不再引用它们（旧代码无条件调用，实际只有在 wasm 打开时才能编译）。
+
+验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest --test-dir build -j4`：9 个失败，与基线相同；643 个稳定产物逐字节相同。
+- 手工 smoke：
+  - `notdec --help` 仍列出 `--gen-work-dir`/`--fast-work-dir`/`--tr-level` 等选项；
+  - `--fast-work-dir` 无 `--gen-work-dir` → `Error: --fast-work-dir requires --gen-work-dir.`，
+    exit 1；
+  - `--dump-htypes --tr-level=1` → `Error: --dump-htypes requires type recovery (tr-level >= 2).`，
+    exit 1；
+  - `--frozen-tr-input-ir -o out.ll`、`--emit-tr-input-ir=...`、`-o out.c`、EVM 输入
+    `-o out.sol` 都按原样产出（`.sol` 输出 `contract Decompiled { ... }`）。
