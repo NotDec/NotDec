@@ -208,3 +208,34 @@ Assertion `OpInd >= 0 && ... && User->getOperand(OpInd) == *V &&
 `User/OpInd`（大概率在 `StructuralAnalysis` 的常量登记或某个 fold 之后没有更新），
 属于 llvm2c 的跟进项。因此 ctest 当前为 50/53：`#5`/`#9`（既有的结构器期望漂移，见
 §5.1）加上这一条 `sysy-tests`。
+
+### 5.4 P3.1 单测目标改名（`d5c06f6a`）
+
+`unittests/Retypd/MLsubGeneratorTest.cpp` 已不存在的 TU 同名：改为
+`ConstraintsGeneratorTest.cpp`，`unittests/Retypd/CMakeLists.txt` 的 target 与
+`gtest_discover_tests` 同步改名。gtest 用例名仍是 `MLsub.*`，所以 ctest 的 53 个测试名
+没有变化；`./build/bin/ConstraintsGeneratorTest` 26/26 通过。
+
+### 5.5 P3.2 storage 重写按恢复事实拆分（`8a8c0d2a`）
+
+`src/Passes/evm/storage/EvmStorageHighLevelRewritePass.cpp`（1,225 行）拆成：
+
+- `StorageRewriteSupport.cpp`（356 行）：`getStorage*Fn` 共 16 个 callee 构造、
+  `getI256`/`getUInt64Constant`/`getEvidenceValue`、`buildStorageRef` 两个重载、
+  `debug*`、`callUsesStorageSlotAsDynamicArrayData`、`sameAsAnyValue`、
+  `eraseIfUnused`/`eraseDeadTree`。
+- `StoragePackedRewrite.cpp`（376 行）：`PackedBitRange`、`getClearMaskBitRange`、
+  `matchPackedReadSource`/`Extract`、`rewritePackedRead`、`matchPackedStoreValue`、
+  `isPackedWritePreservedWordLoad`、`rewritePackedStore`。
+- `StorageBytesRewrite.cpp`（405 行）：bytes length/short/long 三类匹配与
+  `rewriteBytesShortData`、`rewriteBytesLongElem(Store)`、`rewriteBytesLengthStore`、
+  `getDynamicDataIndex`，以及 `isDynamicArrayLengthAccess`。
+- `StorageRewriteInternal.h`（152 行）：共享声明 + `PackedBitRange`，命名空间
+  `notdec::passes::evm::storage_detail`，仅目录内使用、不安装。
+- `EvmStorageHighLevelRewritePass.cpp`（151 行）：`rewriteStorageAccess` 分派与
+  `run`。
+
+`src/CMakeLists.txt` 注册三个新源文件。验证：
+`cmake --build build --target notdec -j16` 通过；`ctest -j4` 50/53（同一组 3 个已知失败）；
+`scripts/compare-workdir-artifacts.py /tmp/base-p3 build/test/artifacts`
+—— **670 个稳定产物逐字节相同**，说明拆分未改变任何重写行为。
