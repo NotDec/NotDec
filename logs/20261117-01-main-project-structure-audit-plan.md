@@ -475,3 +475,112 @@ E 依赖 D 的最终路径；F 收尾。E 批最大，必要时再拆成 E1（ml
 
 - `cmake --build build --target all -j16` 通过。
 - `ctest --test-dir build -j4`：9 个失败，与基线相同；643 个稳定产物逐字节相同。
+
+### E2 mlsub 实现按阶段拆分（`3a4ac344`）
+
+实现：
+
+- 删除 `src/TypeRecovery/mlsub/MLsubGenerator.cpp`（14,954 行），按阶段拆成：
+  - `MLsubSupport.cpp`（3,989 行）：诊断门控 `diagEnabled`、计时结构、override /
+    extra-constraint 文档加载与校验、workdir 报告写出、malloc wrapper 识别辅助、
+    `PNDiffAnnotationWriter`。
+  - `ConstraintsGenerator.cpp`（5,021 行）：`createFunctionNodes`/`run`、merge scope
+    与 frame veto、struct-ptr/call-interface/round-one 合并策略、deferred ptr-add、
+    PNDiff 回调桥接。
+  - `MLsubRecovery.cpp`（3,639 行）：`runImpl`、summary/signature/extra-constraint 应用、
+    allocator 与 polymorphic buffer 检测、`bottomUpPhase`、`prepareSCC`、
+    `genASTTypes`/`solveAndLowerTypes`、类型 lower 与 PNDiff 统一。
+  - `MLsubVisitor.cpp`（2,459 行）：`MLsubVisitor` 的 visit* 实现、EVM runtime
+    semantic 约束、intrinsic 处理、`PcodeOpType` 约束。
+- 跨 TU 共享项集中到 `include/notdec/TypeRecovery/mlsub/MLsubInternal.h`：计时记录、
+  `PolyPolicyConfig`/`ProcessCpuSnapshot`/`BottomUpPhaseStart`/`Resolved*Target` 类型、
+  workdir 文件名常量、`ActiveBottomUp*` thread_local（改成 extern 声明）、override
+  加载与报告写出函数、imported-arg 查询、access capability、`sharedPositionType`、
+  `findStructuralFunctionType`、aggregate-return seed 等；两个原先的匿名命名空间
+  （support 大块与 shared-position 小块）去掉包装以获得外部链接。
+- 删掉 `include/notdec/Utils/DSUMap.h`：类已在 `binarysub/DSUMap.h`，旧副本此前因为
+  没有任何 include 而一直没暴露重定义。
+- `MLsubCheckpoint.cpp` 保持在 E1 的改名与 include 调整。
+
+与计划的偏差：
+
+- 计划里的 `ConstraintsGeneratorMerge.cpp`/`ConstraintsGeneratorCall.cpp` 没有单独拆出：
+  merge policy 与 call policy 之间的 helper 交织较多（`format*ForTrace`、
+  `CallSlotMerge*` 结构、`applyTransactionalCallSlotMergePolicy`），先按
+  “support / generator / recovery / visitor” 四个阶段拆，merge policy 仍留在
+  generator TU（5k 行，但职责单一）。后续如需要可再按 call/struct 拆。
+- `MLsubInternal.h` 放在 `include/` 下（4 个 TU 用 `-I include/notdec` 引用），
+  在 F 批从安装规则里排除。
+
+验证：构建通过；`ctest` 9 个失败与基线相同；643 个稳定产物逐字节相同。
+
+### E3 PassManager 与 CheckedBounds 拆分（`58ab7009`）
+
+实现：
+
+- `PassManager.cpp`（560 行 → 484 行）只保留 pipeline 组装与 `PassEnv`：
+  - `UndoInstCombine` 移到 `include/notdec/Passes/UndoInstCombine.h` +
+    `src/Passes/UndoInstCombine.cpp`。
+  - `MLsubNotdecLLVM2C`/`MLsubNotdecSolidity`/`HTypeDumpPass` 移到
+    `include/notdec/Passes/output/DecodeOutput.h` + `src/Passes/output/DecodeOutput.cpp`；
+    C/Solidity 两个 pass 共用 `openDecodeOutput()`，删掉两份重复的
+    `raw_fd_ostream` 打开与报错。
+- `CheckedBoundsMatchers.cpp`（4,629 行）拆成：
+  `CheckedBoundsArithmeticMatchers.cpp`（1,186）、`CheckedBoundsSignedMatchers.cpp`（732）、
+  `CheckedBoundsArrayMatchers.cpp`（526）、`CheckedBoundsAllocationMatchers.cpp`（2,046）、
+  `CheckedBoundsMatchers.cpp`（228，只留 `matchCheckedBoundsGuard` 分派）；
+  跨 TU 的 matcher helper（含两个重载）声明在
+  `src/Passes/evm/guard/CheckedBoundsMatchersInternal.h`，`NormalizedCondition` 也移入该头。
+- `src/CMakeLists.txt` 增加新源文件。
+
+与计划的偏差：
+
+- 输出 pass 合并成一个 `DecodeOutput.cpp` 而不是三个文件：三者共享“打开输出文件”
+  语义，拆开反而保留重复代码；类名与调用点不变。
+- 计划里 CheckedBounds 拆 4 个 TU；实际按“算术/有符号/数组/分配 + 分派”拆成 5 个，
+  分派文件保留原文件名，`CheckedBoundsPass.cpp` 不变。
+
+验证：构建通过；`ctest` 9 个失败与基线相同；643 个稳定产物逐字节相同。
+
+### F 头文件与构建收尾（`f753bd6f`）
+
+实现：
+
+- `include/notdec/Utils/Utils.h` 拆成 `Utils/Logging.h`（`log_level`）、
+  `Utils/WorkDir.h`（workdir 全局状态与 `appendWorkDirLog`）、
+  `Utils/Files.h`（`getSuffix`/`readFileToString`/`printModule`/`join`）；
+  `src/Utils/WorkDir.cpp` 只留 workdir 状态，文件辅助移到 `src/Utils/Files.cpp`；
+  18 个 include 点按实际使用的符号改成新头（`ConstraintsGenerator.cpp` 直接去掉无用 include）。
+- `include/notdec/Passes/PassManager.h` 只留声明（110 行）：
+  `PassEnv` 构造、`prepareTypeRecoveryContext`、`DecompileConfig::build_passes`
+  移到 `PassManager.cpp`；`addClassToPassName` 表从 8 条补到 pipeline 里实际运行的
+  27 条（线性分配、memset/memcpy、mlsub 三件套、全部 EVM pass、llvm2c 三件套）。
+- `CMakeLists.txt` 的 `install(DIRECTORY include/ ...)` 排除 `MLsubInternal.h`。
+- 新增 `scripts/compare-workdir-artifacts.py`：把本轮手工用的“产物等价”检查固化成
+  可从仓库直接跑的工具（`--snapshot` 存基线，再比 base/new；忽略日志/调用图指针地址，
+  `ImportantHTypes.txt` 先做 record id 规范化），后续重构可复用。
+
+验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest --test-dir build -j4`：9 个失败（#1/#4 sysy 缺 clang-14、#5/#9 结构化后端、
+  #44 binarysub TypeBuilder、#48 EVM patterns 7 例、#51-#53 类型恢复快照漂移），
+  与基线逐项相同。
+- `python3 scripts/compare-workdir-artifacts.py /tmp/base-artifacts build/test/artifacts`：
+  643 个稳定产物相同。
+- `python3 test/run_evm_solidity_patterns_suite.py ... --inline`：96 passed / 7 failed，
+  `cpp_marker_mapping: matched`；`scripts/audit-checked-bounds.py --fail-on-mismatch`
+  同样 matched。
+- smoke：`--help`、`--frozen-tr-input-ir -o out.ll`、`.c` 与 `.sol` 输出均正常。
+
+## 13 总结
+
+- 主项目 `src/` 从约 30.7k 行降到约 27k 行（删掉约 1.8k 行死代码，少量新增头与
+  内部声明），文件数 60 → 78，但单文件最大从 14,954 行降到 5,021 行。
+- 六批提交：`6e4b67d1`（A）、`70737bce`（B）、`36d2890f`（C）、`41435d0d`（D）、
+  `7d492824`+`3a4ac344`+`58ab7009`（E）、`f753bd6f`（F），每批都有日志与产物等价验证。
+- 未在本轮处理、建议后续：`EvmStorageHighLevelRewritePass.cpp`（1,225 行）可按
+  matcher/rewrite 再拆；`MLsubCheckpoint.cpp`（1,675 行）可按 JSON/bitcode 两段拆；
+  merge policy 与 call policy 可再从 `ConstraintsGenerator.cpp` 分出；
+  单元测试目标名 `MLsubGeneratorTest` 已不符合新文件名，改名会改变 ctest 名称，
+  留待单独一次提交；基线里 9 个失败测试（含 6 处 HType 快照漂移）需要单独排查。
