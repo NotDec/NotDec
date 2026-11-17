@@ -395,3 +395,83 @@ E 依赖 D 的最终路径；F 收尾。E 批最大，必要时再拆成 E1（ml
     exit 1；
   - `--frozen-tr-input-ir -o out.ll`、`--emit-tr-input-ir=...`、`-o out.c`、EVM 输入
     `-o out.sol` 都按原样产出（`.sol` 输出 `contract Decompiled { ... }`）。
+
+### D 目录与命名迁移（`41435d0d`）
+
+实现：
+
+- `src/Passes/evm/solidity-patterns/` 按恢复的 IR 事实拆成：
+  - `abi/`：`Abi{DecodeResult,DecoderHelperRename,ParamRecovery,Return}Pass`,
+    `EvmCalldataAccessPass`, `EvmCalldataViewCleanupPass`（新文件）,
+    `EvmHelperInliningPass`, `EvmYulFunctionSummaryPass`（新文件）。
+  - `guard/`：`CheckedBounds{Matchers,Pass}`, `PayabilityGuard{Matchers,Pass}`,
+    `SolidityRevertPass`。
+  - `entry/`：`SelectorEntry{Matchers,OutliningPass}`, `EventLogPass`。
+  - `storage/`：`EvmStorageHighLevelRewritePass`, `StorageAccessMatchers`。
+  - `support/`：`PatternHelpers.cpp`（原 `SolidityPatterns.cpp` 去掉两个 pass 后的
+    共享 matcher/元数据工具）、`MemoryBufferAnalysis.cpp`, `HTypeBufferView.cpp`,
+    `HTypeStoreEvidence.cpp`, `PublicEntryConstants.cpp`。
+- 头文件：`SolidityPatterns.h` → `include/notdec/Passes/evm/Passes.h`；
+  `SolidityPatternUtils.h` → `include/notdec/Passes/evm/support/PatternHelpers.h`；
+  `MemoryBufferAnalysis.h` 移到 `support/`。
+- `SolidityPatterns.cpp` 里的两个 pass 实现按原样提取到
+  `abi/EvmYulFunctionSummaryPass.cpp`（含 `YulAffineOffset`/`classifyYulFunction` 等
+  匿名命名空间 helper，并补上 `YulFunctionShape` 的设计说明）与
+  `abi/EvmCalldataViewCleanupPass.cpp`；`PatternHelpers.cpp` 只留 `detail::` 工具。
+- 非 EVM 重命名：`Passes/StackAlloca.{h,cpp}` → `LinearAllocationRecovery.{h,cpp}`，
+  `Passes/ReorderBasicblock.{h,cpp}` → `ReorderBlocks.{h,cpp}`，
+  `Utils/RuntimeSupport.cpp` → `Utils/WorkDir.cpp`，
+  `TypeRecovery/LowTy.{h,cpp}` → `LowTypeUtils.{h,cpp}`。
+- `MemsetStoreFuser` 从 `MemOpMatcher.h` 移到自己的头文件；`Schema.cpp`（0 字节空文件）
+  删除。
+- `src/CMakeLists.txt` 按新路径与分组重排 `notdec-core` 的 EVM 源文件列表。
+- 源码路径耦合同步：`test/run_evm_solidity_patterns_suite.py`、
+  `scripts/audit-checked-bounds.py` 改为读 `src/Passes/evm/guard/CheckedBoundsPass.cpp`；
+  `AGENTS.md` 的项目导航与 `EVM-Arch.md` 的 helper 路径同步更新。
+
+与计划的偏差：
+
+- `LowTypeUtils` 的命名空间保留 `notdec::retypd`，没有改成 `notdec`：
+  `notdec::getSize(llvm::Type*, unsigned)` 已经存在于
+  `external/NotDec-llvm2c/lib/notdec-llvm2c/Interface/ExtValuePtr.cpp:252`，且语义略
+  不同（先判 aggregate/vector，再取 scalar size），改名会直接撞符号；而
+  `PtrOrNum`/`PNTy` 这套 LowTy 词汇本来就在 binarysub 的 `notdec::retypd` 下。
+- 原计划把 `SolidityPatterns.cpp` 的 pass 提取放到 E 批，实际在 D 批一起做：
+  否则要先把文件改名成 `PatternHelpers.cpp` 再在 E 批拆出 pass，名字会短暂失真。
+- `MemoryBufferAnalysis.cpp` 的 `MemoryBufferRewritePass` 属于 pre-TR 归一化，
+  放在 `support/` 而不是 `storage/`。
+
+验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest --test-dir build -j4`：9 个失败，与基线相同；643 个稳定产物逐字节相同。
+- `python3 test/run_evm_solidity_patterns_suite.py ... --inline`：96 passed / 7 failed，
+  `cpp_marker_mapping: matched`；`scripts/audit-checked-bounds.py --fail-on-mismatch`
+  亦 matched（说明按源码路径解析 marker 的两个脚本已跟上迁移）。
+
+### E1 mlsub 头文件拆分（`7d492824`）
+
+实现：
+
+- `include/notdec/TypeRecovery/mlsub/MLsubGenerator.h`（1964 行）删除，拆成：
+  - `Types.h`：`ExtValueLabelCache` 之外的数据——`GenTypesTiming`、
+    `BottomUp*Timing`/`BottomUpStage`/`BottomUpSubstage`、`SimplifyDiagnosticStop`、
+    `BoundOriginTable`，以及 `using binarysub::SimpleType`。
+  - `EVMStoreEvidence.h`：`RecordedStore`、`EVMStoreEvidence`、`EVMStoreRecords`；
+    EVM 语义 pass 与 `HTypeStoreEvidence` 只 include 这个头。
+  - `ConstraintsGenerator.h`：`ExtValueLabelCache`、canary/diag 辅助函数声明、
+    `ConstraintsGenerator` 全部声明；包含 `Types.h`/`EVMStoreEvidence.h`。
+  - `MLsubRecovery.h`：`SCCData`、`AllGraphs`、`MLsubRecovery`、`MLsubRecoveryMain`、
+    `MLsubRecoveryOpt`；前置声明 `ConstraintsGenerator`、`MergePolicyEval`、
+    `ast::HTypeContext`，不再包含约束生成器头。
+- include 调整：EVM pass 与 `PassManager` 改 include `MLsubRecovery.h`；
+  `HTypeStoreEvidence.cpp` 改 include `EVMStoreEvidence.h` 并补 `binarysub/HType.h`
+  （`RecordDecl` 之前是经 MLsubGenerator.h 传递进来的）；`HTypeBufferView.cpp` 去掉
+  该 include（本来没用）；单元测试同时 include 两个新头。
+- `PostConstraintCheckpoint.cpp` → `MLsubCheckpoint.cpp`（实现 `MLsubRecovery` 的
+  checkpoint 方法），`src/CMakeLists.txt` 同步。
+
+验证：
+
+- `cmake --build build --target all -j16` 通过。
+- `ctest --test-dir build -j4`：9 个失败，与基线相同；643 个稳定产物逐字节相同。
