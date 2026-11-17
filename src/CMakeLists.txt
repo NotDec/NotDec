@@ -38,7 +38,10 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/ConstraintsGenerator.cpp
 	TypeRecovery/mlsub/MLsubRecovery.cpp
 	TypeRecovery/mlsub/MLsubVisitor.cpp
-	TypeRecovery/mlsub/MLsubCheckpoint.cpp
+	TypeRecovery/mlsub/MLsubCheckpointConfig.cpp
+	TypeRecovery/mlsub/MLsubCheckpointRead.cpp
+	TypeRecovery/mlsub/MLsubCheckpointSupport.cpp
+	TypeRecovery/mlsub/MLsubCheckpointWrite.cpp
 	Utils/WorkDir.cpp
 	Utils/Files.cpp
 )
