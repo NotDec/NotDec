@@ -146,7 +146,11 @@ target_link_libraries(notdec-core
 # 添加可执行文件
 
 add_executable(notdec
-	NotDec.cpp
+	main.cpp
+	cli/InputLoader.cpp
+	cli/Options.cpp
+	cli/OptionsValidation.cpp
+	cli/OutputWriter.cpp
 )
 
 # target_compile_features(bin2pat PUBLIC cxx_std_17)

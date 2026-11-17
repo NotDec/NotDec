@@ -27,6 +27,19 @@
 
 namespace notdec::passes {
 
+// Inputs of one pipeline build.  Grouping them keeps the call sites readable
+// and makes the defaults explicit instead of relying on positional arguments.
+struct PipelineOptions {
+  int Level = 3;
+  bool StopBeforeTypeRecovery = false;
+  bool FrozenTRInputIR = false;
+  std::string HTypeDumpPath;
+  std::string MergeEvalDir;
+  bool MergeStructPtrLoadStore = true;
+  std::string EmitPostConstraintState;
+  std::string LoadPostConstraintState;
+};
+
 struct PassEnv {
   // 目前和module耦合。因为类型恢复和模块也耦合
   llvm::Module &Mod;
@@ -95,13 +108,9 @@ struct PassEnv {
 
   void add_pre_type_recovery_passes();
   void add_type_recovery_passes(int level, bool SplitFreePhi = true);
-  void build_passes(int level, bool stopBeforeTypeRecovery = false,
-                    bool frozenTRInputIR = false,
-                    llvm::StringRef HTypeDumpPath = "",
-                    llvm::StringRef MergeEvalDir = "",
-                    bool MergeStructPtrLoadStore = false,
-                    llvm::StringRef EmitPostConstraintState = "",
-                    llvm::StringRef LoadPostConstraintState = "");
+  // Returns false with Error set when the target cannot run the requested
+  // pipeline (the CLI validates the rest before reaching this point).
+  bool build_passes(const PipelineOptions &Opts, std::string &Error);
   void add_llvm2c(std::string OutFilePath, ::notdec::llvm2c::Options llvm2cOpt,
                   bool disableTypeRecovery);
   void add_solidity(std::string OutFilePath);
@@ -125,27 +134,31 @@ struct DecompileConfig {
 
   PassEnv PE;
 
-  void build_passes(int level) {
+  bool build_passes(int level, std::string &Error) {
     bool EmitTRInputIR = !Opts.emitTRInputIR.empty();
-    bool FrozenTRInputIR = Opts.frozenTRInputIR;
     int EffectiveLevel = EmitTRInputIR ? std::max(level, 2) : level;
     if (!HTypeDumpPath.empty() && EffectiveLevel < 2) {
-      llvm::errs() << "Error: --dump-htypes requires type recovery "
-                      "(tr-level >= 2).\n";
-      std::abort();
+      Error = "--dump-htypes requires type recovery (tr-level >= 2).";
+      return false;
     }
     if (!Opts.mergeEvalDir.empty() && EffectiveLevel < 2) {
-      llvm::errs() << "Error: --merge-eval-dir requires type recovery "
-                      "(tr-level >= 2).\n";
-      std::abort();
+      Error = "--merge-eval-dir requires type recovery (tr-level >= 2).";
+      return false;
     }
-    PE.build_passes(EffectiveLevel, EmitTRInputIR, FrozenTRInputIR,
-                    HTypeDumpPath, Opts.mergeEvalDir,
-                    Opts.mergeStructPtrLoadStore,
-                    Opts.emitPostConstraintState,
-                    Opts.loadPostConstraintState);
+    PipelineOptions Pipeline;
+    Pipeline.Level = EffectiveLevel;
+    Pipeline.StopBeforeTypeRecovery = EmitTRInputIR;
+    Pipeline.FrozenTRInputIR = Opts.frozenTRInputIR;
+    Pipeline.HTypeDumpPath = HTypeDumpPath;
+    Pipeline.MergeEvalDir = Opts.mergeEvalDir;
+    Pipeline.MergeStructPtrLoadStore = Opts.mergeStructPtrLoadStore;
+    Pipeline.EmitPostConstraintState = Opts.emitPostConstraintState;
+    Pipeline.LoadPostConstraintState = Opts.loadPostConstraintState;
+    if (!PE.build_passes(Pipeline, Error)) {
+      return false;
+    }
     if (EmitTRInputIR) {
-      return;
+      return true;
     }
     bool isC = getSuffix(OutFilePath) == ".c";
     bool isSolidity = getSuffix(OutFilePath) == ".sol";
@@ -153,12 +166,12 @@ struct DecompileConfig {
       PE.add_llvm2c(OutFilePath, llvm2cOpt, EffectiveLevel < 2);
     } else if (isSolidity) {
       if (EffectiveLevel < 2) {
-        llvm::errs() << "Error: Solidity output requires type recovery "
-                        "(tr-level >= 2).\n";
-        std::abort();
+        Error = "Solidity output requires type recovery (tr-level >= 2).";
+        return false;
       }
       PE.add_solidity(OutFilePath);
     }
+    return true;
   }
   void run_passes() {
     PE.run_passes();

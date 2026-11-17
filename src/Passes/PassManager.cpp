@@ -318,17 +318,13 @@ void PassEnv::add_type_recovery_passes(int level, bool SplitFreePhi) {
   }
 }
 
-void PassEnv::build_passes(int level, bool stopBeforeTypeRecovery,
-                           bool frozenTRInputIR, StringRef HTypeDumpPath,
-                           StringRef MergeEvalDirArg,
-                           bool MergeStructPtrLoadStoreArg,
-                           StringRef EmitPostConstraintStateArg,
-                           StringRef LoadPostConstraintStateArg) {
-  MergeEvalDir = MergeEvalDirArg.str();
-  EmitPostConstraintState = EmitPostConstraintStateArg.str();
-  LoadPostConstraintState = LoadPostConstraintStateArg.str();
-  TypeRecoveryLevel = level;
-  MergeStructPtrLoadStore = MergeStructPtrLoadStoreArg;
+bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
+  MergeEvalDir = Opts.MergeEvalDir;
+  EmitPostConstraintState = Opts.EmitPostConstraintState;
+  LoadPostConstraintState = Opts.LoadPostConstraintState;
+  TypeRecoveryLevel = Opts.Level;
+  MergeStructPtrLoadStore = Opts.MergeStructPtrLoadStore;
+  int level = Opts.Level;
   TargetArch Arch = classifyTargetArch(Mod.getTargetTriple().getTriple());
   // The EVM Solidity pipeline is validated at --tr-level<=2.  Level 3 adds
   // MLsubRecoveryOpt, which is still an unimplemented stub that asserts; clamp
@@ -342,7 +338,7 @@ void PassEnv::build_passes(int level, bool stopBeforeTypeRecovery,
   case TargetArch::Wasm:
     break;
   case TargetArch::Evm:
-    if (!frozenTRInputIR) {
+    if (!Opts.FrozenTRInputIR) {
       // Reconstruct the Yul-function boundary first: the decompiled helpers
       // with the (mem, calldata, returndata, env, ...) convention are the
       // functions the forward compiler kept instead of inlining.  Recording
@@ -375,12 +371,12 @@ void PassEnv::build_passes(int level, bool stopBeforeTypeRecovery,
     MPM.addPass(VerifierPass(false));
     if (level >= 2) {
       prepareTypeRecoveryContext();
-      if (stopBeforeTypeRecovery) {
-        return;
+      if (Opts.StopBeforeTypeRecovery) {
+        return true;
       }
       add_type_recovery_passes(level, /*SplitFreePhi=*/false);
-      if (!HTypeDumpPath.empty()) {
-        MPM.addPass(HTypeDumpPass(*TR, HTypeDumpPath));
+      if (!Opts.HTypeDumpPath.empty()) {
+        MPM.addPass(HTypeDumpPass(*TR, Opts.HTypeDumpPath));
       }
       MPM.addPass(evm::AbiParamRecoveryPass(*TR));
       // The per-entry calldata view is a type-recovery device only; drop it
@@ -395,52 +391,53 @@ void PassEnv::build_passes(int level, bool stopBeforeTypeRecovery,
     // Views must never reach the backend, including TR levels that skip the
     // post-TR measurement passes.
     MPM.addPass(evm::EvmCalldataViewCleanupPass());
-    return;
+    return true;
   case TargetArch::X64:
     if (level >= 2) {
       // Source-built native IR is already normal LLVM IR. Do not run the Wasm
       // pre-TR recovery passes here; they assume Wasm-specific stack/memory
       // shapes and can rewrite x64 source IR in the wrong direction.
       prepareTypeRecoveryContext();
-      if (stopBeforeTypeRecovery) {
-        return;
+      if (Opts.StopBeforeTypeRecovery) {
+        return true;
       }
       add_type_recovery_passes(level);
-      if (!HTypeDumpPath.empty()) {
-        MPM.addPass(HTypeDumpPass(*TR, HTypeDumpPath));
+      if (!Opts.HTypeDumpPath.empty()) {
+        MPM.addPass(HTypeDumpPass(*TR, Opts.HTypeDumpPath));
       }
     }
-    return;
+    return true;
   case TargetArch::Other:
-    if (!HTypeDumpPath.empty() || !MergeEvalDir.empty()) {
-      llvm::errs() << "Error: HType dump / merge eval requires "
-                      "a target with type recovery pipeline support.\n";
-      std::abort();
+    if (!Opts.HTypeDumpPath.empty() || !MergeEvalDir.empty()) {
+      Error = "HType dump / merge eval requires a target with type recovery "
+              "pipeline support.";
+      return false;
     }
-    return;
+    return true;
   }
 
   if (level < 1) {
-    return;
+    return true;
   }
 
   if (level >= 2) {
     prepareTypeRecoveryContext();
-    if (!frozenTRInputIR) {
+    if (!Opts.FrozenTRInputIR) {
       add_pre_type_recovery_passes();
-      if (stopBeforeTypeRecovery) {
-        return;
+      if (Opts.StopBeforeTypeRecovery) {
+        return true;
       }
     }
     add_type_recovery_passes(level);
-    if (!HTypeDumpPath.empty()) {
-      MPM.addPass(HTypeDumpPass(*TR, HTypeDumpPath));
+    if (!Opts.HTypeDumpPath.empty()) {
+      MPM.addPass(HTypeDumpPass(*TR, Opts.HTypeDumpPath));
     }
-    return;
+    return true;
   }
 
   FunctionPassManager FPM = buildFunctionOptimizations();
   MPM.addPass(createModuleToFunctionPassAdaptor(std::move(FPM)));
+  return true;
 }
 
 void PassEnv::add_llvm2c(std::string OutFilePath,
