@@ -3,6 +3,8 @@
 
 #include "binarysub/Env.h"
 #include "Passes/MemOpMatcher.h"
+
+#include <llvm/IR/Module.h>
 #include "Passes/MemsetStoreFuser.h"
 
 #include <llvm/ADT/SmallVector.h>
@@ -16,7 +18,8 @@
 #include <set>
 #include <string>
 
-#include "Utils/Utils.h"
+#include "Utils/WorkDir.h"
+
 
 using namespace llvm;
 

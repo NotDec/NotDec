@@ -22,7 +22,8 @@
 #include "DecompilerContext.h"
 #include "Passes/StackPointerFinder.h"
 #include "TypeRecovery/mlsub/MLsubRecovery.h"
-#include "Utils/Utils.h"
+#include "Utils/Files.h"
+
 #include "notdec-llvm2c/Interface.h"
 
 namespace notdec::passes {
@@ -54,39 +55,9 @@ struct PassEnv {
   llvm::PassBuilder PB;
   llvm::ModulePassManager MPM;
 
-  PassEnv(llvm::Module &Mod)
-      : Mod(Mod), SI(Mod.getContext(), ::llvm::DebugFlag, false,
-                     llvm::PrintPassOptions{.SkipAnalyses = true}),
-        PB(nullptr, llvm::PipelineTuningOptions(), std::nullopt, &PIC) {
-    SI.registerCallbacks(PIC, &MAM);
-    PIC.addClassToPassName("notdec::LinearAllocationRecovery",
-                           "linear-allocation-recovery");
-    PIC.addClassToPassName("notdec::PointerTypeRecovery",
-                           "pointer-type-recovery");
-    PIC.addClassToPassName("notdec::passes::evm::PayabilityGuardPass",
-                           "evm-payability-guard");
-    PIC.addClassToPassName("notdec::passes::evm::AbiParamRecoveryPass",
-                           "evm-abi-param-recovery");
-    PIC.addClassToPassName("notdec::passes::evm::AbiReturnPass",
-                           "evm-abi-return");
-    PIC.addClassToPassName("notdec::passes::evm::SolidityRevertPass",
-                           "evm-solidity-revert");
-    PIC.addClassToPassName("notdec::passes::evm::EventLogPass",
-                           "evm-event-log");
-
-    // llvm2c passes
-    PIC.addClassToPassName("notdec::llvm2c::AdjustCFGPass", "adjustcfg");
-    PIC.addClassToPassName("notdec::llvm2c::RetDupPass", "retdup");
-    PIC.addClassToPassName("notdec::llvm2c::DemotePhiPass", "demote-phi");
-
-    // Register all the basic analyses with the managers.
-    PB.registerModuleAnalyses(MAM);
-    PB.registerCGSCCAnalyses(SCCAM);
-    PB.registerFunctionAnalyses(FAM);
-    PB.registerLoopAnalyses(LAM);
-    PB.crossRegisterProxies(LAM, FAM, SCCAM, MAM);
-    MAM.registerPass([&]() { return StackPointerFinderAnalysis(); });
-  }
+  // Registers the analysis managers and the pass-name table.  The definition
+  // lives in PassManager.cpp so this header stays declaration-only.
+  explicit PassEnv(llvm::Module &Mod);
 
   std::shared_ptr<mlsub::MLsubRecovery> TR;
   std::string MergeEvalDir;
@@ -95,16 +66,7 @@ struct PassEnv {
   int TypeRecoveryLevel = 0;
   bool MergeStructPtrLoadStore = false;
 
-  void prepareTypeRecoveryContext() {
-    if (TR == nullptr) {
-      TR = std::make_shared<mlsub::MLsubRecovery>(Mod, MAM);
-    }
-    TR->setMergeEvalDir(MergeEvalDir);
-    TR->setPostConstraintCheckpointDirectories(EmitPostConstraintState,
-                                               LoadPostConstraintState);
-    TR->setTypeRecoveryLevel(TypeRecoveryLevel);
-    TR->setMergeStructPtrLoadStore(MergeStructPtrLoadStore);
-  }
+  void prepareTypeRecoveryContext();
 
   void add_pre_type_recovery_passes();
   void add_type_recovery_passes(int level, bool SplitFreePhi = true);
@@ -134,45 +96,7 @@ struct DecompileConfig {
 
   PassEnv PE;
 
-  bool build_passes(int level, std::string &Error) {
-    bool EmitTRInputIR = !Opts.emitTRInputIR.empty();
-    int EffectiveLevel = EmitTRInputIR ? std::max(level, 2) : level;
-    if (!HTypeDumpPath.empty() && EffectiveLevel < 2) {
-      Error = "--dump-htypes requires type recovery (tr-level >= 2).";
-      return false;
-    }
-    if (!Opts.mergeEvalDir.empty() && EffectiveLevel < 2) {
-      Error = "--merge-eval-dir requires type recovery (tr-level >= 2).";
-      return false;
-    }
-    PipelineOptions Pipeline;
-    Pipeline.Level = EffectiveLevel;
-    Pipeline.StopBeforeTypeRecovery = EmitTRInputIR;
-    Pipeline.FrozenTRInputIR = Opts.frozenTRInputIR;
-    Pipeline.HTypeDumpPath = HTypeDumpPath;
-    Pipeline.MergeEvalDir = Opts.mergeEvalDir;
-    Pipeline.MergeStructPtrLoadStore = Opts.mergeStructPtrLoadStore;
-    Pipeline.EmitPostConstraintState = Opts.emitPostConstraintState;
-    Pipeline.LoadPostConstraintState = Opts.loadPostConstraintState;
-    if (!PE.build_passes(Pipeline, Error)) {
-      return false;
-    }
-    if (EmitTRInputIR) {
-      return true;
-    }
-    bool isC = getSuffix(OutFilePath) == ".c";
-    bool isSolidity = getSuffix(OutFilePath) == ".sol";
-    if (isC) {
-      PE.add_llvm2c(OutFilePath, llvm2cOpt, EffectiveLevel < 2);
-    } else if (isSolidity) {
-      if (EffectiveLevel < 2) {
-        Error = "Solidity output requires type recovery (tr-level >= 2).";
-        return false;
-      }
-      PE.add_solidity(OutFilePath);
-    }
-    return true;
-  }
+  bool build_passes(int level, std::string &Error);
   void run_passes() {
     PE.run_passes();
   }

@@ -15,7 +15,7 @@
 
 #include "binarysub/binarysub-primitive-semantics.h"
 #include "Passes/PassManager.h"
-#include "Utils/Utils.h"
+#include "Utils/WorkDir.h"
 #include "cli/InputLoader.h"
 #include "cli/Options.h"
 #include "cli/OptionsValidation.h"

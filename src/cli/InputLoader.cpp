@@ -1,5 +1,7 @@
 #include "cli/InputLoader.h"
 
+#include "Utils/Files.h"
+
 #include <iostream>
 #include <string>
 

@@ -7,7 +7,7 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/Path.h>
 
-#include "Utils/Utils.h"
+#include "Utils/Files.h"
 
 namespace notdec::cli {
 namespace {

@@ -2,7 +2,8 @@
 
 #include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
 #include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
-#include "notdec/Utils/Utils.h"
+#include "Utils/Files.h"
+
 
 #include <llvm/ADT/StringExtras.h>
 #include <llvm/BinaryFormat/Dwarf.h>

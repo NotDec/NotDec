@@ -6,7 +6,8 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include "Passes/StackPointerFinder.h"
-#include "Utils/Utils.h"
+#include "Utils/WorkDir.h"
+
 #include "notdec-llvm2c/Utils.h"
 
 namespace notdec {

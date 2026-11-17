@@ -1,5 +1,8 @@
 #include "cli/Options.h"
 
+#include "Utils/Files.h"
+#include "Utils/WorkDir.h"
+
 #include <algorithm>
 #include <string>
 #include <vector>

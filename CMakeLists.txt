@@ -256,8 +256,11 @@ ARCHIVE DESTINATION lib COMPONENT notdec-typerecovery
 LIBRARY DESTINATION lib COMPONENT notdec-typerecovery
 )
 
+# MLsubInternal.h is shared by the type-recovery translation units only; it is
+# not part of the installed pass-library interface.
 install(DIRECTORY include/ DESTINATION include
-COMPONENT notdec-typerecovery)
+COMPONENT notdec-typerecovery
+PATTERN "MLsubInternal.h" EXCLUDE)
 install(DIRECTORY external/binarysub/include/ DESTINATION include
 COMPONENT notdec-typerecovery)
 install(DIRECTORY external/NotDec-llvm2c/include/ DESTINATION include

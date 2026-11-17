@@ -13,7 +13,9 @@
 
 #include "Passes/PassManager.h"
 #include "TypeRecovery/mlsub/MLsubRecovery.h"
-#include "Utils/Utils.h"
+#include "Utils/Files.h"
+#include "Utils/WorkDir.h"
+
 
 #ifdef NOTDEC_ENABLE_LLVM2C
 #include "notdec-backends/Solidity/Backend.h"

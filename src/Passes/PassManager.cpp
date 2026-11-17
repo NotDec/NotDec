@@ -58,7 +58,9 @@
 #include "Passes/evm/Passes.h"
 #include "TypeRecovery/mlsub/MLsubRecovery.h"
 #include "TypeRecovery/mlsub/PolymorphicMarking.h"
-#include "Utils/Utils.h"
+#include "Utils/Files.h"
+#include "Utils/WorkDir.h"
+
 
 #ifdef NOTDEC_ENABLE_LLVM2C
 #include "notdec-backends/Solidity/Backend.h"
@@ -92,6 +94,132 @@ TargetArch classifyTargetArch(StringRef Triple) {
 }
 
 } // namespace
+
+PassEnv::PassEnv(Module &Mod)
+    : Mod(Mod), SI(Mod.getContext(), ::llvm::DebugFlag, false,
+                  llvm::PrintPassOptions{.SkipAnalyses = true}),
+      PB(nullptr, llvm::PipelineTuningOptions(), std::nullopt, &PIC) {
+  SI.registerCallbacks(PIC, &MAM);
+  // Keep -debug-pass-manager output readable: every pass this pipeline runs
+  // gets a stable kebab-case name instead of its C++ class name.
+  PIC.addClassToPassName("notdec::LinearAllocationRecovery",
+                         "linear-allocation-recovery");
+  PIC.addClassToPassName("notdec::MemsetMatcher", "memset-matcher");
+  PIC.addClassToPassName("notdec::MemcpyMatcher", "memcpy-matcher");
+  PIC.addClassToPassName("notdec::MemsetStoreFuser",
+                         "memset-store-fuser");
+  PIC.addClassToPassName("notdec::passes::UndoInstCombine",
+                         "undo-inst-combine");
+  PIC.addClassToPassName("notdec::passes::ReorderBlocksPass",
+                         "reorder-blocks");
+  PIC.addClassToPassName("notdec::AllocAnnotator", "alloc-annotator");
+  PIC.addClassToPassName("notdec::DangerousTypePatternScan",
+                         "dangerous-type-pattern-scan");
+  PIC.addClassToPassName("notdec::FreePhiSplitPass", "free-phi-split");
+  PIC.addClassToPassName("notdec::mlsub::PolymorphicMarkingPass",
+                         "mlsub-polymorphic-marking");
+  PIC.addClassToPassName("notdec::mlsub::MLsubRecoveryMain",
+                         "mlsub-recovery");
+  PIC.addClassToPassName("notdec::mlsub::MLsubRecoveryOpt",
+                         "mlsub-recovery-opt");
+  PIC.addClassToPassName("notdec::passes::evm::EvmYulFunctionSummaryPass",
+                         "evm-yul-summary");
+  PIC.addClassToPassName("notdec::passes::evm::EvmHelperInliningPass",
+                         "evm-helper-inlining");
+  PIC.addClassToPassName("notdec::passes::evm::SelectorEntryOutliningPass",
+                         "evm-selector-entry");
+  PIC.addClassToPassName("notdec::passes::evm::PayabilityGuardPass",
+                         "evm-payability-guard");
+  PIC.addClassToPassName("notdec::passes::evm::MemoryBufferRewritePass",
+                         "evm-memory-buffer");
+  PIC.addClassToPassName("notdec::passes::evm::EvmCalldataAccessPass",
+                         "evm-calldata-access");
+  PIC.addClassToPassName("notdec::passes::evm::AbiDecoderHelperRenamePass",
+                         "evm-abi-decoder-rename");
+  PIC.addClassToPassName("notdec::passes::evm::AbiDecodeResultPass",
+                         "evm-abi-decode-result");
+  PIC.addClassToPassName("notdec::passes::evm::AbiParamRecoveryPass",
+                         "evm-abi-param-recovery");
+  PIC.addClassToPassName("notdec::passes::evm::AbiReturnPass",
+                         "evm-abi-return");
+  PIC.addClassToPassName("notdec::passes::evm::SolidityRevertPass",
+                         "evm-solidity-revert");
+  PIC.addClassToPassName("notdec::passes::evm::CheckedBoundsPass",
+                         "evm-checked-bounds");
+  PIC.addClassToPassName("notdec::passes::evm::EventLogPass",
+                         "evm-event-log");
+  PIC.addClassToPassName("notdec::passes::evm::EvmCalldataViewCleanupPass",
+                         "evm-calldata-view-cleanup");
+  PIC.addClassToPassName(
+      "notdec::passes::evm::EvmStorageHighLevelRewritePass",
+      "evm-storage-rewrite");
+
+  // llvm2c passes
+  PIC.addClassToPassName("notdec::llvm2c::AdjustCFGPass", "adjustcfg");
+  PIC.addClassToPassName("notdec::llvm2c::RetDupPass", "retdup");
+  PIC.addClassToPassName("notdec::llvm2c::DemotePhiPass", "demote-phi");
+
+  // Register all the basic analyses with the managers.
+  PB.registerModuleAnalyses(MAM);
+  PB.registerCGSCCAnalyses(SCCAM);
+  PB.registerFunctionAnalyses(FAM);
+  PB.registerLoopAnalyses(LAM);
+  PB.crossRegisterProxies(LAM, FAM, SCCAM, MAM);
+  MAM.registerPass([&]() { return StackPointerFinderAnalysis(); });
+}
+
+void PassEnv::prepareTypeRecoveryContext() {
+  if (TR == nullptr) {
+    TR = std::make_shared<mlsub::MLsubRecovery>(Mod, MAM);
+  }
+  TR->setMergeEvalDir(MergeEvalDir);
+  TR->setPostConstraintCheckpointDirectories(EmitPostConstraintState,
+                                             LoadPostConstraintState);
+  TR->setTypeRecoveryLevel(TypeRecoveryLevel);
+  TR->setMergeStructPtrLoadStore(MergeStructPtrLoadStore);
+}
+
+bool DecompileConfig::build_passes(int level, std::string &Error) {
+  bool EmitTRInputIR = !Opts.emitTRInputIR.empty();
+  int EffectiveLevel = EmitTRInputIR ? std::max(level, 2) : level;
+  // The CLI validates these combinations; keep the checks here as a guard for
+  // library callers that build the pipeline directly.
+  if (!HTypeDumpPath.empty() && EffectiveLevel < 2) {
+    Error = "--dump-htypes requires type recovery (tr-level >= 2).";
+    return false;
+  }
+  if (!Opts.mergeEvalDir.empty() && EffectiveLevel < 2) {
+    Error = "--merge-eval-dir requires type recovery (tr-level >= 2).";
+    return false;
+  }
+  PipelineOptions Pipeline;
+  Pipeline.Level = EffectiveLevel;
+  Pipeline.StopBeforeTypeRecovery = EmitTRInputIR;
+  Pipeline.FrozenTRInputIR = Opts.frozenTRInputIR;
+  Pipeline.HTypeDumpPath = HTypeDumpPath;
+  Pipeline.MergeEvalDir = Opts.mergeEvalDir;
+  Pipeline.MergeStructPtrLoadStore = Opts.mergeStructPtrLoadStore;
+  Pipeline.EmitPostConstraintState = Opts.emitPostConstraintState;
+  Pipeline.LoadPostConstraintState = Opts.loadPostConstraintState;
+  if (!PE.build_passes(Pipeline, Error)) {
+    return false;
+  }
+  if (EmitTRInputIR) {
+    return true;
+  }
+  bool isC = getSuffix(OutFilePath) == ".c";
+  bool isSolidity = getSuffix(OutFilePath) == ".sol";
+  if (isC) {
+    PE.add_llvm2c(OutFilePath, llvm2cOpt, EffectiveLevel < 2);
+  } else if (isSolidity) {
+    if (EffectiveLevel < 2) {
+      Error = "Solidity output requires type recovery (tr-level >= 2).";
+      return false;
+    }
+    PE.add_solidity(OutFilePath);
+  }
+  return true;
+}
 
 void PassEnv::add_pre_type_recovery_passes() {
   FunctionPassManager FPM = buildFunctionOptimizations();

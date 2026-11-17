@@ -1,7 +1,8 @@
 #include "notdec/TypeRecovery/mlsub/HTypeDebug.h"
 
 #include "binarysub/HType.h"
-#include "notdec/Utils/Utils.h"
+#include "Utils/Files.h"
+
 
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/StringExtras.h>

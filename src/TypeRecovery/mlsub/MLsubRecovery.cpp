@@ -20,7 +20,9 @@
 #include "notdec/TypeRecovery/mlsub/PolymorphicPositions.h"
 #include "binarysub/TypeBuilder.h"
 #include "notdec/TypeRecovery/LowTypeUtils.h"
-#include "notdec/Utils/Utils.h"
+#include "Utils/Files.h"
+#include "Utils/WorkDir.h"
+
 
 #include <cassert>
 #include <execinfo.h>

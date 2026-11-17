@@ -5,7 +5,8 @@
 #include <vector>
 
 #include "DecompilerContext.h"
-#include "Utils/Utils.h"
+#include "Utils/Logging.h"
+
 #include "notdec-llvm2c/Interface.h"
 
 #ifdef NOTDEC_ENABLE_WASM

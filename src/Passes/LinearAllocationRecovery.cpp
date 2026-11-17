@@ -21,7 +21,9 @@
 
 #include "Passes/LinearAllocationRecovery.h"
 #include "Passes/StackPointerFinder.h"
-#include "Utils/Utils.h"
+#include "Utils/Files.h"
+#include "Utils/WorkDir.h"
+
 
 using namespace llvm;
 

@@ -1,7 +1,8 @@
 // Lean run-context and file helpers shared by the CLI and the type-recovery
 // pass library.  Keep Clang tooling out of this translation unit so the
 // type-recovery library does not need clang-cpp.
-#include "Utils/Utils.h"
+#include "Utils/Files.h"
+#include "Utils/WorkDir.h"
 
 #include <fstream>
 #include <iostream>
@@ -10,14 +11,6 @@
 #include <optional>
 #include <sstream>
 #include <string>
-
-std::string getSuffix(std::string fname) {
-  std::size_t ind = fname.find_last_of('.');
-  if (ind == std::string::npos) {
-    return std::string();
-  }
-  return fname.substr(ind);
-}
 
 namespace notdec {
 
@@ -50,10 +43,6 @@ std::optional<std::string> getWorkDirOpt() {
   return CurrentWorkDir;
 }
 
-std::string join(std::string path, std::string elem) {
-  return path.back() == '/' ? path + elem : path + "/" + elem;
-}
-
 void appendWorkDirLog(llvm::StringRef fileName, llvm::StringRef content) {
   auto WorkDir = getWorkDirOpt();
   if (!WorkDir) {
@@ -72,25 +61,6 @@ void appendWorkDirLog(llvm::StringRef fileName, llvm::StringRef content) {
   }
 
   OS << content;
-}
-
-std::string readFileToString(const char *path) {
-  std::ifstream input(path);
-  std::stringstream buffer;
-  buffer << input.rdbuf();
-  return buffer.str();
-}
-
-[[nodiscard]] bool printModule(llvm::Module &M, const char *path) {
-  std::error_code EC;
-  llvm::raw_fd_ostream OS(path, EC);
-  if (EC) {
-    std::cerr << "Cannot open output file: " << path << std::endl;
-    std::cerr << EC.message() << std::endl;
-    std::abort();
-  }
-  M.print(OS, nullptr);
-  return true;
 }
 
 } // namespace notdec

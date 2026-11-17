@@ -40,6 +40,7 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/MLsubVisitor.cpp
 	TypeRecovery/mlsub/MLsubCheckpoint.cpp
 	Utils/WorkDir.cpp
+	Utils/Files.cpp
 )
 
 target_include_directories(notdec-typerecovery
