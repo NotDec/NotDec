@@ -131,7 +131,7 @@ def format_counter_csv(counts: Counter[str]) -> str:
 def load_cpp_marker_mapping() -> dict[str, str]:
     source_path = (
         Path(__file__).resolve().parents[1]
-        / "src/Passes/evm/solidity-patterns/CheckedBoundsPass.cpp"
+        / "src/Passes/evm/guard/CheckedBoundsPass.cpp"
     )
     text = source_path.read_text()
     match = CPP_MARKER_FUNCTION_RE.search(text)

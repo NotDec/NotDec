@@ -33,10 +33,13 @@ NotDec 以 LLVM IR 连接前后端：`.ll`/`.bc` 直接读取，`.wasm`/`.wat` �
 backend 都在 `external/NotDec-llvm2c`，包括 C 和 Solidity；后续可以考虑改名为
 `notdec-codegen`，现在不改。
 
-主入口是 `src/NotDec.cpp`，负责 CLI、输入分流、context、pass 构造和输出。
+主入口是 `src/main.cpp`；CLI 选项、交叉校验、输入分流和输出写出分别在
+`src/cli/{Options,OptionsValidation,InputLoader,OutputWriter}.cpp`。
 `include/notdec/DecompilerContext.h` 定义上下文。pipeline 改动先看
 `include/notdec/Passes/PassManager.h` 和 `src/Passes/PassManager.cpp`；类型恢复在
-`src/TypeRecovery/`。
+`src/TypeRecovery/`。EVM pass 按恢复的 IR 事实分组在 `src/Passes/evm/{abi,guard,entry,storage,support}/`，
+公共 matcher/元数据工具在 `src/Passes/evm/support/PatternHelpers.cpp`，
+声明集中在 `include/notdec/Passes/evm/Passes.h`。
 
 ## 构建与验证
 

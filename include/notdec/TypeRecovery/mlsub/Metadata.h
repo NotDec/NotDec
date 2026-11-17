@@ -11,7 +11,7 @@
 #include <llvm/IR/Module.h>
 #include <llvm/Support/raw_ostream.h>
 
-#include "notdec/TypeRecovery/LowTy.h"
+#include "notdec/TypeRecovery/LowTypeUtils.h"
 
 namespace notdec::mlsub {
 

@@ -105,7 +105,7 @@ HTypeResult（值类型 + MemoryDecl/StorageDecl + buffer 记录结构）
 实际顺序（同样在 `PassManager.cpp`）：`AbiReturnPass` → `SolidityRevertPass` →
 `CheckedBoundsPass` → `EventLogPass` → `EvmStorageHighLevelRewritePass`。
 
-这些 pass 的公共工具是 `include/notdec/Passes/evm/SolidityPatternUtils.h` 里的
+这些 pass 的公共工具是 `include/notdec/Passes/evm/support/PatternHelpers.h` 里的
 `HTypeBufferView`：
 
 ```cpp
@@ -253,7 +253,7 @@ Route A（在 IR 里内联 private helper）实测会破坏 structurer：pattern
 **消费端分类（2026-09-18 起只认 linkage）**：
 
 - 统一判据 `notdec::passes::evm::detail::isEvmPrivateHelperFunction`
-  （`include/notdec/Passes/evm/SolidityPatternUtils.h`）：非声明、非 `public_` 前缀、
+  （`include/notdec/Passes/evm/support/PatternHelpers.h`）：非声明、非 `public_` 前缀、
   **internal linkage**。名字（`private__<id>_<id>` / `private_<name>_<id>`）不再参与分类。
 - 使用位置：`EvmCalldataAccessPass`（calldata 访问重写、polymorphic 标记）、
   `AbiDecoderHelperRenamePass`（`isSmallPrivateHelper`、改名后的地址后缀提取）、

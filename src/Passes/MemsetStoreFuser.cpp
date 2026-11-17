@@ -3,6 +3,7 @@
 
 #include "binarysub/Env.h"
 #include "Passes/MemOpMatcher.h"
+#include "Passes/MemsetStoreFuser.h"
 
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/IR/Intrinsics.h>

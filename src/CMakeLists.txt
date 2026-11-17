@@ -3,9 +3,9 @@
 # Kept separate so the type-recovery library can link them without pulling in
 # the Solidity backend or Clang tooling.
 add_library(notdec-evm-pattern-utils STATIC
-	Passes/evm/MemoryBufferAnalysis.cpp
-	Passes/evm/SolidityPatterns.cpp
-	Passes/evm/solidity-patterns/StorageAccessMatchers.cpp
+	Passes/evm/storage/StorageAccessMatchers.cpp
+	Passes/evm/support/MemoryBufferAnalysis.cpp
+	Passes/evm/support/PatternHelpers.cpp
 )
 
 target_include_directories(notdec-evm-pattern-utils
@@ -28,7 +28,7 @@ add_library(notdec-typerecovery STATIC
 	Passes/FreePhiSplitPass.cpp
 	# Memory-op cleanup the microsub2 pipeline runs before type recovery.
 	Passes/MemsetStoreFuser.cpp
-	TypeRecovery/LowTy.cpp
+	TypeRecovery/LowTypeUtils.cpp
 	TypeRecovery/mlsub/HTypeDebug.cpp
 	TypeRecovery/mlsub/HTypeNormalize.cpp
 	TypeRecovery/mlsub/AllocatorBoundaryAnalysis.cpp
@@ -36,8 +36,7 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/MergePolicyEval.cpp
 	TypeRecovery/mlsub/MLsubGenerator.cpp
 	TypeRecovery/mlsub/PostConstraintCheckpoint.cpp
-	TypeRecovery/mlsub/Schema.cpp
-	Utils/RuntimeSupport.cpp
+	Utils/WorkDir.cpp
 )
 
 target_include_directories(notdec-typerecovery
@@ -85,28 +84,31 @@ add_library(notdec-core STATIC
 	# source files that are common to all frontend
 	Passes/PassManager.cpp
 	Passes/StackPointerFinder.cpp
-	Passes/StackAlloca.cpp
+	Passes/LinearAllocationRecovery.cpp
 	Passes/MemOpMatcher.cpp
-	Passes/ReorderBasicblock.cpp
+	Passes/ReorderBlocks.cpp
 	Passes/AllocAnnotator.cpp
-	Passes/evm/solidity-patterns/AbiParamRecoveryPass.cpp
-	Passes/evm/solidity-patterns/AbiReturnPass.cpp
-	Passes/evm/solidity-patterns/AbiDecodeResultPass.cpp
-	Passes/evm/solidity-patterns/AbiDecoderHelperRenamePass.cpp
-	Passes/evm/solidity-patterns/CheckedBoundsMatchers.cpp
-	Passes/evm/solidity-patterns/CheckedBoundsPass.cpp
-	Passes/evm/solidity-patterns/EvmCalldataAccessPass.cpp
-	Passes/evm/solidity-patterns/EvmHelperInliningPass.cpp
-	Passes/evm/solidity-patterns/EvmStorageHighLevelRewritePass.cpp
-	Passes/evm/solidity-patterns/EventLogPass.cpp
-	Passes/evm/solidity-patterns/HTypeBufferView.cpp
-	Passes/evm/solidity-patterns/HTypeStoreEvidence.cpp
-	Passes/evm/solidity-patterns/PayabilityGuardMatchers.cpp
-	Passes/evm/solidity-patterns/PayabilityGuardPass.cpp
-	Passes/evm/solidity-patterns/PublicEntryConstants.cpp
-	Passes/evm/solidity-patterns/SelectorEntryMatchers.cpp
-	Passes/evm/solidity-patterns/SelectorEntryOutliningPass.cpp
-	Passes/evm/solidity-patterns/SolidityRevertPass.cpp
+	# EVM passes, grouped by the IR fact they recover.
+	Passes/evm/abi/AbiDecodeResultPass.cpp
+	Passes/evm/abi/AbiDecoderHelperRenamePass.cpp
+	Passes/evm/abi/AbiParamRecoveryPass.cpp
+	Passes/evm/abi/AbiReturnPass.cpp
+	Passes/evm/abi/EvmCalldataAccessPass.cpp
+	Passes/evm/abi/EvmCalldataViewCleanupPass.cpp
+	Passes/evm/abi/EvmHelperInliningPass.cpp
+	Passes/evm/abi/EvmYulFunctionSummaryPass.cpp
+	Passes/evm/entry/EventLogPass.cpp
+	Passes/evm/entry/SelectorEntryMatchers.cpp
+	Passes/evm/entry/SelectorEntryOutliningPass.cpp
+	Passes/evm/guard/CheckedBoundsMatchers.cpp
+	Passes/evm/guard/CheckedBoundsPass.cpp
+	Passes/evm/guard/PayabilityGuardMatchers.cpp
+	Passes/evm/guard/PayabilityGuardPass.cpp
+	Passes/evm/guard/SolidityRevertPass.cpp
+	Passes/evm/storage/EvmStorageHighLevelRewritePass.cpp
+	Passes/evm/support/HTypeBufferView.cpp
+	Passes/evm/support/HTypeStoreEvidence.cpp
+	Passes/evm/support/PublicEntryConstants.cpp
 )
 
 # 主项目源码里有一部分类型恢复和 pass 逻辑直接复用了 llvm2c 的头文件类型，

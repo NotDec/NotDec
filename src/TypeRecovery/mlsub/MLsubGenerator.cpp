@@ -2,7 +2,7 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Analysis/ValueTracking.h>
-#include "Passes/evm/SolidityPatternUtils.h"
+#include "Passes/evm/support/PatternHelpers.h"
 #include "notdec/TypeRecovery/mlsub/MLsubGenerator.h"
 #include "Utils/CallGraphDotInfo.h"
 #include "binarysub/LogDir.h"
@@ -17,7 +17,7 @@
 #include "notdec/TypeRecovery/mlsub/Metadata.h"
 #include "notdec/TypeRecovery/mlsub/PolymorphicPositions.h"
 #include "binarysub/TypeBuilder.h"
-#include "notdec/TypeRecovery/LowTy.h"
+#include "notdec/TypeRecovery/LowTypeUtils.h"
 #include "notdec/Utils/Utils.h"
 
 #include <cassert>

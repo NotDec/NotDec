@@ -149,7 +149,7 @@ def expected_checked_bounds_markers_from_kinds(case: dict) -> dict[str, int]:
 
 def load_cpp_checked_bounds_marker_mapping(project_root: Path) -> dict[str, str]:
     source_path = (
-        project_root / "src/Passes/evm/solidity-patterns/CheckedBoundsPass.cpp"
+        project_root / "src/Passes/evm/guard/CheckedBoundsPass.cpp"
     )
     text = source_path.read_text()
     match = CPP_CHECKED_BOUNDS_MARKER_FUNCTION_RE.search(text)
