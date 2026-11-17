@@ -101,6 +101,12 @@ cmake --build build --target TypeBuilderTest binarysub -j4
 ./build/binarysub
 ```
 
+The `sysy` type-recovery suite compiles its `.c` corpus first; it picks the
+compiler from `NOTDEC_TEST_CLANG`, then `clang-14`, `clang`, and finally the
+bundled `llvm-22.1.0.obj/bin/clang`. The llvm2c/wasm2llvm SysY smoke tests use
+the top-level `NOTDEC_TEST_CLANG` cache variable (defaulting to the bundled
+clang), and the wasm one is skipped when the wasi-sdk clang is absent.
+
 `test/legacy/` and suite-local `legacy/` directories are historical references,
 not current goldens. Do not assume the obsolete `--only-opt` call in `test.sh`
 is a supported CLI option. Before a broad run, confirm required external data,
