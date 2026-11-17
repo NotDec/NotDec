@@ -36,6 +36,8 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/MergePolicyEval.cpp
 	TypeRecovery/mlsub/MLsubSupport.cpp
 	TypeRecovery/mlsub/ConstraintsGenerator.cpp
+	TypeRecovery/mlsub/ConstraintsGeneratorMerge.cpp
+	TypeRecovery/mlsub/ConstraintsGeneratorSupport.cpp
 	TypeRecovery/mlsub/MLsubRecovery.cpp
 	TypeRecovery/mlsub/MLsubVisitor.cpp
 	TypeRecovery/mlsub/MLsubCheckpointConfig.cpp
