@@ -262,136 +262,13 @@ void readPNDiffState(llvm::StringRef path, LoadedSemanticState &state) {
   reader.finish();
 }
 
-void addReturnCandidates(const llvm::Function &function,
-                         const std::function<void(const ExtValuePtr &)> &add) {
-  llvm::Type *type = function.getReturnType();
-  if (type->isVoidTy()) {
-    return;
-  }
-  auto *mutableFunction = const_cast<llvm::Function *>(&function);
-  if (auto *structure = llvm::dyn_cast<llvm::StructType>(type)) {
-    for (unsigned index = 0; index < structure->getNumElements(); ++index) {
-      add(ReturnValue{mutableFunction, static_cast<std::int32_t>(index)});
-    }
-    return;
-  }
-  if (auto *array = llvm::dyn_cast<llvm::ArrayType>(type)) {
-    for (std::uint64_t index = 0; index < array->getNumElements(); ++index) {
-      if (index > static_cast<std::uint64_t>(
-                      std::numeric_limits<std::int32_t>::max())) {
-        failCheckpoint("aggregate return index exceeds checkpoint range");
-      }
-      add(ReturnValue{mutableFunction, static_cast<std::int32_t>(index)});
-    }
-    return;
-  }
-  add(ReturnValue{mutableFunction});
-}
-
 std::vector<ExtValuePtr>
 resolveValueSelectors(const llvm::Module &module,
                       const std::vector<ValueSelector> &selectors) {
-  struct Candidate {
-    std::optional<ExtValuePtr> value;
-    bool collision = false;
-  };
-  std::map<ValueSelector, Candidate> candidates;
-  for (const auto &selector : selectors) {
-    candidates.emplace(selector, Candidate{});
-  }
-
-  auto add = [&](const ExtValuePtr &value) {
-    auto selector = makeValueSelector(value);
-    auto found = candidates.find(selector);
-    if (found == candidates.end()) {
-      return;
-    }
-    if (!found->second.value) {
-      found->second.value = value;
-    } else if (!sameExtValue(*found->second.value, value)) {
-      found->second.collision = true;
-    }
-  };
-
-  // UConstant selectors include their immediate use site. Some of those users
-  // are ConstantExpr/aggregate constants rather than instructions, so walk the
-  // reachable constant DAG as well as instruction operands. Constants are
-  // uniqued and shared by LLVM; the visited set prevents repeated expansion.
-  llvm::DenseSet<const llvm::User *> expandedUsers;
-  std::function<void(llvm::User &)> addOperands = [&](llvm::User &user) {
-    if (!expandedUsers.insert(&user).second) {
-      return;
-    }
-    for (unsigned index = 0; index < user.getNumOperands(); ++index) {
-      auto *operand = user.getOperand(index);
-      add(getExtValuePtr(operand, &user, index));
-      if (auto *constant = llvm::dyn_cast<llvm::ConstantInt>(operand)) {
-        add(ConstantAddr{constant});
-      }
-      if (auto *nested = llvm::dyn_cast<llvm::Constant>(operand);
-          nested != nullptr && nested->getNumOperands() != 0) {
-        addOperands(*nested);
-      }
-    }
-  };
-
-  for (const llvm::GlobalValue &global : module.global_values()) {
-    add(ExtValuePtr(const_cast<llvm::GlobalValue *>(&global)));
-  }
-  for (const llvm::Function &function : module) {
-    addReturnCandidates(function, add);
-    for (const llvm::Argument &argument : function.args()) {
-      add(ExtValuePtr(const_cast<llvm::Argument *>(&argument)));
-    }
-    for (const llvm::BasicBlock &block : function) {
-      add(ExtValuePtr(const_cast<llvm::BasicBlock *>(&block)));
-      for (const llvm::Instruction &instruction : block) {
-        auto *mutableInstruction = const_cast<llvm::Instruction *>(&instruction);
-        add(ExtValuePtr(mutableInstruction));
-        if (auto *alloca = llvm::dyn_cast<llvm::AllocaInst>(mutableInstruction)) {
-          add(StackObject{alloca});
-        }
-        if (auto *call = llvm::dyn_cast<llvm::CallBase>(mutableInstruction)) {
-          add(HeapObject{call});
-        }
-        // ConstantAddr and UConstant deliberately identify different semantic
-        // roles for the same LLVM ConstantInt; addOperands reconstructs both.
-        addOperands(*mutableInstruction);
-      }
-    }
-  }
-
-  // Global initializer DAGs can be large and are not normally part of V2N.
-  // Traverse them only when the instruction scan left a constant selector
-  // unresolved.
-  const bool needsGlobalConstantScan = std::any_of(
-      candidates.begin(), candidates.end(), [](const auto &entry) {
-        return !entry.second.value &&
-               (entry.first.kind == ValueSelectorKind::UConstant ||
-                entry.first.kind == ValueSelectorKind::ConstantAddr);
-      });
-  if (needsGlobalConstantScan) {
-    for (const llvm::GlobalValue &global : module.global_values()) {
-      auto *mutableGlobal = const_cast<llvm::GlobalValue *>(&global);
-      if (auto *user = llvm::dyn_cast<llvm::User>(mutableGlobal)) {
-        addOperands(*user);
-      }
-    }
-  }
-
   std::vector<ExtValuePtr> resolved;
-  resolved.reserve(selectors.size());
-  for (const auto &selector : selectors) {
-    const auto &candidate = candidates.at(selector);
-    if (!candidate.value) {
-      failCheckpoint("value selector not found in current IR: " +
-                     selector.stable);
-    }
-    if (candidate.collision) {
-      failCheckpoint("value selector is ambiguous in current IR: " +
-                     selector.stable);
-    }
-    resolved.push_back(*candidate.value);
+  std::string error;
+  if (!tryResolveValueSelectors(module, selectors, resolved, error)) {
+    failCheckpoint(error);
   }
   return resolved;
 }

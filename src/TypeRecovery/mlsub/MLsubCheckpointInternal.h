@@ -8,6 +8,7 @@
 
 #include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
 #include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
+#include "notdec/TypeRecovery/mlsub/ValueSelector.h"
 
 #include "binarysub/SimpleTypeSnapshot.h"
 #include "notdec-llvm2c/Interface/ExtValuePtr.h"
@@ -101,8 +102,6 @@ std::string sha256(llvm::StringRef content);
 
 std::string renderModule(const llvm::Module &module);
 
-std::string renderType(llvm::Type *type);
-
 std::string readFile(llvm::StringRef path);
 
 std::vector<std::string> stableFunctionList(const SCCData &data);
@@ -115,35 +114,14 @@ std::string hashOptionalFileEnvironment(llvm::StringRef name);
 
 std::string environmentValue(llvm::StringRef name);
 
-enum class ValueSelectorKind : std::uint8_t {
-  LLVMValue = 1,
-  ReturnValue = 2,
-  UConstant = 3,
-  ConstantAddr = 4,
-  StackObject = 5,
-  HeapObject = 6,
-};
+using ::notdec::mlsub::ValueSelector;
+using ::notdec::mlsub::ValueSelectorKind;
+using ::notdec::mlsub::sameExtValue;
 
-// The stable text is human-readable and already used by SelectableValues.txt.
-// `kind` and `type` remain separate so an accidental textual collision cannot
-// turn one ExtValuePtr alternative into another during restore.
-struct ValueSelector {
-  ValueSelectorKind kind = ValueSelectorKind::LLVMValue;
-  std::string stable;
-  std::string type;
-
-  bool operator<(const ValueSelector &other) const {
-    return std::tie(kind, stable, type) <
-           std::tie(other.kind, other.stable, other.type);
-  }
-  bool operator==(const ValueSelector &other) const {
-    return kind == other.kind && stable == other.stable && type == other.type;
-  }
-};
-
+// Checkpoint-side wrapper: a bad selector is a checkpoint failure, not a user
+// configuration error.  The interactive merge list uses tryMakeValueSelector
+// directly so it can report the same condition without aborting.
 ValueSelector makeValueSelector(const ExtValuePtr &value);
-
-bool sameExtValue(const ExtValuePtr &left, const ExtValuePtr &right);
 
 // These records are the pointer-free semantic layer above the SimpleType graph.
 // They are collected while LLVM pointers are valid, then encoded through the

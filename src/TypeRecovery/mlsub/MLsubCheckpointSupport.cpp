@@ -113,17 +113,6 @@ std::string renderModule(const llvm::Module &module) {
   return text;
 }
 
-std::string renderType(llvm::Type *type) {
-  if (type == nullptr) {
-    return "<null-type>";
-  }
-  std::string text;
-  llvm::raw_string_ostream output(text);
-  type->print(output);
-  output.flush();
-  return text;
-}
-
 std::string readFile(llvm::StringRef path) {
   auto buffer = llvm::MemoryBuffer::getFile(path, false);
   if (!buffer) {
@@ -184,38 +173,11 @@ std::string environmentValue(llvm::StringRef name) {
 
 ValueSelector makeValueSelector(const ExtValuePtr &value) {
   ValueSelector selector;
-  selector.stable = toStableString(value);
-  if (auto llvmValue = std::get_if<llvm::Value *>(&value)) {
-    if (*llvmValue == nullptr) {
-      failCheckpoint("cannot serialize a null LLVM Value");
-    }
-    selector.kind = ValueSelectorKind::LLVMValue;
-    selector.type = renderType((*llvmValue)->getType());
-  } else if (std::get_if<ReturnValue>(&value)) {
-    selector.kind = ValueSelectorKind::ReturnValue;
-    selector.type = renderType(getType(value));
-  } else if (auto constant = std::get_if<UConstant>(&value)) {
-    selector.kind = ValueSelectorKind::UConstant;
-    selector.type = renderType(constant->Val->getType());
-  } else if (auto address = std::get_if<ConstantAddr>(&value)) {
-    selector.kind = ValueSelectorKind::ConstantAddr;
-    selector.type = renderType(address->Val->getType());
-  } else if (auto stack = std::get_if<StackObject>(&value)) {
-    selector.kind = ValueSelectorKind::StackObject;
-    selector.type = renderType(stack->Allocator->getAllocatedType());
-  } else if (std::get_if<HeapObject>(&value)) {
-    selector.kind = ValueSelectorKind::HeapObject;
-    // HeapObject has no recoverable LLVM pointee type under opaque pointers.
-    // Its allocator instruction is already part of the stable selector.
-    selector.type = "<heap-object>";
-  } else {
-    failCheckpoint("unknown ExtValuePtr alternative");
+  std::string error;
+  if (!tryMakeValueSelector(value, selector, error)) {
+    failCheckpoint(error);
   }
   return selector;
-}
-
-bool sameExtValue(const ExtValuePtr &left, const ExtValuePtr &right) {
-  return !(left < right) && !(right < left);
 }
 
 } // namespace checkpoint_detail
