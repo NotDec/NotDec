@@ -199,3 +199,20 @@
   3. `--merge-apply=late` 作为通用诊断保留，默认仍是 early，auto 仍是默认模式。
 - 下一步需要决定：为 synthetic node 引入稳定键（节点表/创建点键），还是承认列表模式
   只能覆盖 value-backed 合并、把 auto 保留为权威路径。暂不继续 B。
+
+### 追加诊断：synthetic merge 的数量与类型
+
+- 提交 `8a2923a3`：导出合并列表时统计并报告“没有稳定 value key 而跳过”的 merge；
+  `NOTDEC_MERGE_JOURNAL_DIAG=1` 打印每个跳过事件的变量 id/level/size/bound 数。
+- `fortune.o3.wasm.ll` 自动模式结果：
+  - 10 组、82 个 journal event；
+  - **9 个 top-level merge 因 from/into 都没有 `ExtValuePtr` 被跳过**；
+  - 9 个事件的 origin 全部是 `host_merge_call`；
+  - 被跳过的两侧都是 lvl=0、size=32 的变量，一侧通常 lb=0/ub=0，另一侧
+    lb=0..1/ub=9..175，符合跨 SCC 调用槽/摘要实例化产生的 synthetic variable。
+- 这解释了为什么列表模式最终等价类与 auto 不同：合并列表只覆盖 value-backed
+  节点，跨 SCC 调用槽的一部分 merge 根本没有进入列表。
+- 下一步的两个候选：
+  1. 为 call-slot synthetic 两侧引入“调用点 + slot + 侧”的稳定键（针对性较强）；
+  2. 为所有 synthetic variable 引入创建点稳定键/节点表（更通用，但工作量大）。
+  当前不继续 B。
