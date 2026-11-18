@@ -109,3 +109,54 @@
 ## 实施记录
 
 （实现过程中在底部追加，记录已提交事实、验证命令和结果。）
+
+## 实现记录（2026-11-18）
+
+### A0：稳定值标识
+
+- 提交 `f5fb44c2`：新增 `include/notdec/TypeRecovery/mlsub/ValueSelector.h` 和
+  `src/TypeRecovery/mlsub/ValueSelector.cpp`，把 checkpoint 的
+  `ValueSelector`、`makeValueSelector`、`sameExtValue`、`tryResolveValueSelectors`
+  抽成共享实现；checkpoint 保留一个报错即 abort 的薄 wrapper。
+- `src/CMakeLists.txt` 增加 `ValueSelector.cpp`。
+- 验证：`cmake --build build --target notdec-typerecovery -j 8` 通过。
+
+### A1：自动模式导出合并列表
+
+- 提交 `f10973ff`：新增 `MergeList.h/.cpp`；`ConstraintsGenerator` 增加事务感知的
+  merge journal，过滤 `ReverseEdgeRule`；自动模式结束时按 SCC 导出合并列表。
+- 临时 CLI：`--emit-merge-list=<path>`。
+- 小样例 `10_BottomUp1.ll`：导出 1 组，列表模式可重放；带/不带导出的输出 IR 相同。
+- 验证：`notdec test/type-recovery/llvm-ir/cases/10_BottomUp1.ll --tr-level=2
+  --emit-merge-list=/tmp/notdec-merge-list-10b.json` 成功；与无导出运行输出一致。
+
+### A2：列表模式与前置合并
+
+- 提交 `d7a849e1`：
+  - `--merge-mode=auto|list`、`--merge-list=<path>`；
+  - 列表项按 `unit`（SCC 名）路由到 generator；
+  - `createFunctionNodes` 拆成节点创建 + function-type seed 约束，列表模式在两者之间
+    预创建合并目标并纯 union；
+  - 列表模式关闭 same-level / bound-evidence / nested-rewrite 钩子，跳过 call-slot、
+    load-store、field-followup、two-round、early-call、post-summary 策略；
+  - 保留 reverse-edge 及现有门控；
+  - `MergeListGroup` 增加 `unit` 字段，导出时写入。
+- 验证：
+  - `cmake --build build --target notdec -j 8` 通过。
+  - 自动模式与基线 worktree `/tmp/notdec-baseline`（`e2fb5c56`）在
+    `02_ConstantAddr1`、`08_Memory1`、`14_Equality1`、`16_Poly1` 上四份类型输出
+    逐字节一致，说明自动模式未被改动。
+  - 自动导出 → 列表重放在 `10_BottomUp1`、`02_ConstantAddr1`、`08_Memory1`、
+    `14_Equality1`、`20_PointerAnalysisFieldCycle` 上四份类型输出逐字节一致。
+  - `16_Poly1` 只有变量名不同（`'k` vs `'j`），归一化后 `ValueTypes`/`ValueHTypes`/
+    `ImportantHTypes` 一致；`VarOrigins` 的 canonical origin 因代表元 ID 不同而不同。
+  - `fortune.o3.wasm.ll`：11 个 SCC；自动模式导出 12 组、139 个 journal event；
+    列表模式预合并 139 对，但 `ValueHTypes` 出现结构差异（不是单纯变量重命名），
+    说明在真实多 SCC/多 merge 场景下“前置 union 与 late merge 等价”尚未成立。
+- 当前判断：分歧可能来自
+  1. PNDiff solve 在 auto 中晚于启发式 merge，而列表模式在 PNDiff 之前合并；
+  2. 导出的 anchor 只保留每个 root 的一个代表，丢失了 merge 当时的类成员关系；
+  3. reverse-edge 在两种模式下与 heuristics 的交互顺序不同；
+  4. 前置合并改变了约束/结构节点 hash-consing 的中间顺序。
+- 处理：默认仍为 auto，列表模式只在显式 `--merge-mode=list` 时启用；先暂停进入 B，
+  需要先定位 `fortune` 的结构差异是列表不完整、PNDiff 耦合还是真正的非交换性。
