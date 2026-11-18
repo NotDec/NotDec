@@ -173,3 +173,29 @@
 - 结论：分歧不只是“递归 merge 被冻结”造成的；top-level 启发式 merge 的前置施加本身
   仍可能在真实多 SCC 用例上改变约束传播结果。下一步需要同一份列表的 late-apply 对照，
   才能区分“列表不完整”与“前置时机不可交换”。
+
+### 追加诊断：late-apply 与 synthetic node
+
+- 提交 `a0427a49`：
+  - 新增 `--merge-apply=late`：列表模式不在约束前 union，而是在 `bottomUpPhase`
+    结束后用 `merge_variable_into` 逐组施加，用于 early/late/auto 三方对照；
+  - `SCCData` 增加 `UnitKey`（函数名排序后拼接），合并列表的路由从 `SCCName`
+    （`Data.Nodes` 顺序）改为 `UnitKey`。原因是 `SCCName` 的顺序随构建/遍历变化，
+    持久化列表跨进程会找不到 unit。
+- 小样例：`10_BottomUp1`、`02_ConstantAddr1`、`08_Memory1`、`14_Equality1`、
+  `20_PointerAnalysisFieldCycle` 上 auto/early/late 四份类型输出逐字节一致；
+  `16_Poly1` 只有变量名差异，归一化后一致。
+- `fortune.o3.wasm.ll`：
+  - top-level 列表（10 组、82 event）：early 与 late 都与 auto 出现结构差异；
+  - 用 `VarOrigins.txt` 提取最终等价类：auto 52 类，late 57 类，只有 32 类相同；
+  - 用包含递归 event 的旧列表（12 组、139 event）late 施加：类数回到 52，但仍只有
+    32 类相同，auto-only 3 类、late-only 4 类；
+  - 差异类里包含 `<unknown>` 成员，即没有 `ExtValuePtr` 的 synthetic variable。
+    当前合并列表只能引用 value-backed 节点，涉及 synthetic variable 的 merge 在导出
+    时被跳过，重放自然无法恢复同一等价类。
+- 当前判断：
+  1. 已确认一个具体缺口：synthetic variable 没有稳定 selector，无法进入合并列表；
+  2. 前置时机/PNDiff 仍可能是额外因素，但在 synthetic 缺口补上之前无法干净判断；
+  3. `--merge-apply=late` 作为通用诊断保留，默认仍是 early，auto 仍是默认模式。
+- 下一步需要决定：为 synthetic node 引入稳定键（节点表/创建点键），还是承认列表模式
+  只能覆盖 value-backed 合并、把 auto 保留为权威路径。暂不继续 B。
