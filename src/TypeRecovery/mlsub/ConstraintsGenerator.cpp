@@ -2791,7 +2791,7 @@ void ConstraintsGenerator::rollbackMergeJournalTransaction() {
 
 void ConstraintsGenerator::recordMergeJournalEvent(
     const binarysub::MergeEvent &Event) {
-  if (!MergeJournalEnabled ||
+  if (!MergeJournalEnabled || !Event.topLevel ||
       Event.origin == binarysub::MergeOrigin::ReverseEdgeRule) {
     return;
   }

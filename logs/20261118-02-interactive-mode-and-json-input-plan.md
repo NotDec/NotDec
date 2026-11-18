@@ -160,3 +160,16 @@
   4. 前置合并改变了约束/结构节点 hash-consing 的中间顺序。
 - 处理：默认仍为 auto，列表模式只在显式 `--merge-mode=list` 时启用；先暂停进入 B，
   需要先定位 `fortune` 的结构差异是列表不完整、PNDiff 耦合还是真正的非交换性。
+
+### 追加诊断：top-level merge 过滤
+
+- binarysub 提交 `f210fee`：`MergeEvent` 增加 `topLevel`，`MergeDepth == 1` 时为 true，
+  用来区分 host/constrain 直接请求的 merge 和重放 bounds 时递归排队出来的 merge。
+- 列表导出只记录 top-level、非 reverse-edge 的 merge。
+- `fortune.o3.wasm.ll` 重新导出：10 组、82 个 event（此前 12 组、139 个 event），
+  列表模式预合并 82 对；`ValueHTypes` 仍然出现结构差异。
+- 小样例 `10_BottomUp1`、`02_ConstantAddr1`、`08_Memory1`、`14_Equality1`、
+  `20_PointerAnalysisFieldCycle` 仍然是自动/列表四份类型输出逐字节一致。
+- 结论：分歧不只是“递归 merge 被冻结”造成的；top-level 启发式 merge 的前置施加本身
+  仍可能在真实多 SCC 用例上改变约束传播结果。下一步需要同一份列表的 late-apply 对照，
+  才能区分“列表不完整”与“前置时机不可交换”。
