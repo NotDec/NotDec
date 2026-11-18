@@ -1,0 +1,111 @@
+# 交互式类型恢复：自动/列表模式与 JSON 语义输入
+
+## 用户原始 prompt
+
+> 对，没错。把上面的规划落成 logs/ 下的 plan 日志，然后启动一个goal开始实现吧
+
+相关前置需求：
+
+> “4. 本文不展开的部分”这部分去掉，第一点前面的一小段总述的话也去掉。然后，接下来详细规划一下这两点怎么实现吧
+
+## 目标
+
+实现已经讨论确认的两块内容：
+
+1. **自动/列表两种模式**：自动模式保留现有启发式钩子，边跑边选合并，最后导出合并列表；列表模式只读合并列表，先把列表中的节点合并到代表元，再开始加约束，关闭所有启发式钩子，只保留 reverse-edge。
+2. **JSON 语义输入**：提供一个根配置入口，按路径引用现有的多态函数、PNDiff、额外约束、summary/signature 等 JSON 文件；第一版只支持 JSON，YAML/TOML 后续作为导入格式。
+
+本轮不做：快照增量、撤销日志、模块划分、simplification 算法改动、binarysub 求解语义改动。
+
+## 已确认的设计约束
+
+- 合并用等价类表达，代表元选组内最小变量 ID；不允许跨 level、跨 size、跨分析单元合并。
+- 自动模式的合并列表只是候选，不要求第一遍定稿；列表模式可以随时修改列表并重跑。
+- 列表模式保留 reverse-edge，包括现有门控；它不属于合并列表。
+- 导出合并列表时，导出“含启发式 merge 的最终整类”，纯 reverse-edge 形成的类不导出。
+- 根配置与同名环境变量冲突时，配置优先并打印 warning；作为迁移期行为。
+- JSON 根配置只做清单和路径引用，不重新发明现有文档 schema；不引入新的 manifest/hash。
+- 第一版不做精确的节点表/全图预创建；只预创建合并列表涉及的节点。
+
+## 阶段 A：自动/列表模式
+
+### A0. 稳定值标识
+
+目标：让合并列表引用 IR 值，而不是某次运行里的变量指针或变量 ID。
+
+- 复用 checkpoint 已有的 `ValueSelector`（kind + stable + type）和 `makeValueSelector`。
+- 把 selector 定义、构造和解析抽到共享位置，避免合并列表依赖 checkpoint 序列化代码。
+- 增加从 `SimpleType` 节点反查 canonical selector 的 helper：通过 V2N/OriginalVariableSources 收集值，取最小 selector；纯 synthetic 节点第一版报不支持。
+- 验收：V2N 条目 round-trip；重复、歧义、解析不到都明确报错。
+
+### A1. 自动模式导出合并列表
+
+目标：自动模式行为不变，结束时导出启发式合并的等价类列表。
+
+- 在 `onVariableMerged` 观察 merge，过滤 `ReverseEdgeRule`。
+- 增加事务感知的合并记录：begin/record/commit/rollback；只把 commit 的 merge 写入列表，避免 call-slot 等回滚尝试污染列表。
+- 按事件做并查集，输出 group；组内、组间按 selector 排序。
+- 导出“含启发式 merge 的最终整类”，纯 reverse-edge 类不导出。
+- 临时 CLI 入口导出列表；默认行为不变。
+- 验收：回滚 merge 不出现；导出稳定；自动模式输出与改动前一致。
+
+### A2. 列表模式
+
+目标：只读合并列表，前置合并，关闭启发式钩子。
+
+- 加载合并列表 JSON，解析 selector 到当前 IR 值，再解析到 SimpleType。
+- 校验：唯一解析、同 level/size/generator、组间闭包、代表元最小 ID；跨 level/generator 整组拒绝。
+- 拆分 `createFunctionNodes` 为“只建节点”和“加 function-type 约束”两步；在两者之间应用合并列表。
+- 前置合并用纯 union：设置 mergedInto、移动 V2N、记录 PNDiff 待统一项；此时没有 bounds，不做约束重放。
+- PNDiff unification 在 PNI 节点存在后、`PG.solve()` 前统一施加。
+- 关闭启发式钩子：
+  - `configureConstraintContext` 不安装 same-level/bound-evidence/nested-rewrite 钩子；
+  - `ConstraintsGenerator::run` 跳过 call-slot、load-store、field-followup、two-round recheck、early call merge；
+  - `MLsubRecovery::bottomUpPhase` 跳过 post-summary call/field merge。
+- 保留 reverse-edge 和现有门控；加诊断计数，列表模式下启发式入口应为 0。
+- 验收：空列表 + 关启发式是干净基线；自动列表重放与自动模式可比；跨 level 拒绝；打乱列表顺序结果一致。
+
+### A3. 验证
+
+- 单元：selector round-trip、列表 parse/validate、重复/跨 level/跨 generator。
+- 小样例：`10_BottomUp1.ll`、两参数合并、多态调用点。
+- A/B：自动导出 → 列表重放，比较 ValueTypes/ValueHTypes/ImportantHTypes/VarOrigins、node/edge、时间、RSS。
+- 真实切片：Redis/tmux 选一小部分函数。
+
+## 阶段 B：JSON 语义输入
+
+### B1. 根配置
+
+- 增加根配置入口（临时 CLI `--interactive-config=<path>`）。
+- 根配置字段：version、mode、functions、extra_constraints、summary_override、signature_override、pndiff、merges；路径相对根文件解析。
+- 缺省 section 回退现有环境变量并 warning；未知 key 报错；配置与环境变量冲突时配置优先并 warning。
+- 第一版只支持 JSON；不引入新 hash/manifest；现有 extra constraints 的 ir_anchor 继续生效。
+- 验收：配置路径能复现 env 路径的输出；错误路径明确。
+
+### B2. 加载顺序与现有 loader 改造
+
+- 根配置必须在 `PolymorphicMarkingPass` 之前加载，因为 marking 需要多态/summary 信息。
+- 在 main 加载 IR 后、build_passes 前解析根配置；通过 DecompileConfig/PassEnv 注入 MLsubRecovery。
+- 拆 `loadPolyPolicyConfig` / `loadPNDiffPolicyConfig` 为“解析 content/path”+“从配置或 env 取 path”；缓存解析结果。
+- 把 MLsubRecovery 里直接从 getenv 初始化 summary/signature/extra 的成员改为构造后注入。
+- `PolymorphicMarkingPass` 的 `loadOverridesAndPrimitives` 改为读取注入后的文档。
+- 验收：marking、SCC、constraint 三个阶段看到同一份配置。
+
+### B3. 迁移与验证
+
+- 先接 functions、extra_constraints、summary_override、signature_override、pndiff、merges 六个 section。
+- 验证 env 跑法与配置跑法一致；缺文件/未知 key/重复 section 报错；mode=list 时缺少 merges 报错，空列表可运行。
+- 之后再考虑把更多语义 env 开关收进配置，不在本轮铺开。
+
+## 风险
+
+- 事务回滚事件遗漏，导致合并列表包含未生效的 merge。
+- 前置合并与 function-type seed 约束的顺序；拆不干净会产生小范围重放。
+- PNDiff unify 时机与 SimpleType 前置合并不一致。
+- 列表模式漏关某个启发式入口，导致 A/B 不可比。
+- selector 在多值节点上不唯一；需要 canonical 规则和明确错误。
+- 根配置加载晚于 marking pass，导致多态标记看不到配置。
+
+## 实施记录
+
+（实现过程中在底部追加，记录已提交事实、验证命令和结果。）
