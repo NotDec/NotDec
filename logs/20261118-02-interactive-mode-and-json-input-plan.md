@@ -219,7 +219,7 @@
 
 ### 追加诊断：mergedInto 链搜索
 
-- 提交 `???`：`ChooseAnchor` 不再只看 `V2N.rev()` 的精确根键，而是沿 `mergedInto`
+- 提交 `c0577c5d`：`ChooseAnchor` 不再只看 `V2N.rev()` 的精确根键，而是沿 `mergedInto`
   链查找属于该侧的成员，避免 call-slot 事务中 V2N 尚未搬移键时误判为 synthetic。
 - `fortune` 结果不变：仍然 9 个事件没有 anchor，说明这 9 个事件的两侧确实没有
   value-backed 成员，而不是 V2N 键位置问题。
