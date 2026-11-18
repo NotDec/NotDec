@@ -178,6 +178,9 @@ void PassEnv::prepareTypeRecoveryContext() {
   TR->setTypeRecoveryLevel(TypeRecoveryLevel);
   TR->setMergeStructPtrLoadStore(MergeStructPtrLoadStore);
   TR->setEmitMergeListPath(EmitMergeListPath);
+  if (UseMergeList) {
+    TR->setMergeListMode(MergeListPath);
+  }
 }
 
 bool DecompileConfig::build_passes(int level, std::string &Error) {
@@ -203,6 +206,8 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   Pipeline.EmitPostConstraintState = Opts.emitPostConstraintState;
   Pipeline.LoadPostConstraintState = Opts.loadPostConstraintState;
   Pipeline.EmitMergeListPath = Opts.emitMergeList;
+  Pipeline.UseMergeList = Opts.useMergeList;
+  Pipeline.MergeListPath = Opts.mergeListPath;
   if (!PE.build_passes(Pipeline, Error)) {
     return false;
   }
@@ -296,6 +301,8 @@ bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
   EmitPostConstraintState = Opts.EmitPostConstraintState;
   LoadPostConstraintState = Opts.LoadPostConstraintState;
   EmitMergeListPath = Opts.EmitMergeListPath;
+  UseMergeList = Opts.UseMergeList;
+  MergeListPath = Opts.MergeListPath;
   TypeRecoveryLevel = Opts.Level;
   MergeStructPtrLoadStore = Opts.MergeStructPtrLoadStore;
   int level = Opts.Level;

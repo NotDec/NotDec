@@ -159,6 +159,19 @@ static cl::opt<std::string> emitMergeList(
     cl::init(""), cl::value_desc("merge-list.json"), cl::Optional,
     cl::cat(NotdecCat));
 
+static cl::opt<std::string> mergeMode(
+    "merge-mode",
+    cl::desc("Merge mode: auto (run heuristic hooks and export a list) or "
+             "list (apply only the merge list, reverse-edge still on)."),
+    cl::init("auto"), cl::value_desc("auto|list"), cl::Optional,
+    cl::cat(NotdecCat));
+
+static cl::opt<std::string> mergeListPath(
+    "merge-list",
+    cl::desc("JSON merge list used by --merge-mode=list."),
+    cl::init(""), cl::value_desc("merge-list.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
 namespace notdec::cli {
 
 int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
@@ -178,6 +191,14 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.emitPostConstraintState = emitPostConstraintState;
   Out.Opts.loadPostConstraintState = loadPostConstraintState;
   Out.Opts.emitMergeList = emitMergeList;
+  Out.Opts.mergeListPath = mergeListPath;
+  if (mergeMode == "list") {
+    Out.Opts.useMergeList = true;
+  } else if (mergeMode != "auto") {
+    llvm::errs() << "Error: --merge-mode must be 'auto' or 'list', got '"
+                 << mergeMode << "'\n";
+    return 1;
+  }
   Out.Opts.fastWorkDir = fastWorkDir;
   Out.Opts.primitiveSemanticLatticeFiles.assign(
       primitiveSemanticLatticeFiles.begin(), primitiveSemanticLatticeFiles.end());

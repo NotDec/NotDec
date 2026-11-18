@@ -1396,12 +1396,13 @@ void ConstraintsGenerator::applyDeferredCallConstraints() {
   // 添加。调用位置要么已被调用槽合并连上（equal roots），要么毫无关系；
   // 跨 SCC0 的调用保持 baseline（实例化副本 + 子类型边）。因此 cut 模式必须
   // 先收集候选并合并、再加（跨 SCC 的）边，即走 early 顺序。
-  const bool CutInSccCallEdges = implicitSubtypeAblationCutsCallEdges();
+  const bool CutInSccCallEdges =
+      !ListMode && implicitSubtypeAblationCutsCallEdges();
   auto ShouldCutCallEdge = [&](const DeferredCallConstraint &Deferred) {
     return CutInSccCallEdges && Deferred.Target != nullptr &&
            SCCs.count(Deferred.Target) != 0;
   };
-  if (EnableEarlyCallInterfaceMerge || CutInSccCallEdges) {
+  if ((!ListMode && EnableEarlyCallInterfaceMerge) || CutInSccCallEdges) {
     // This is intentionally opt-in. It measures how much work can be avoided by
     // eliminating actual/formal edges before propagation, while exposing the
     // risk that later call edges would have supplied new conflict evidence.
@@ -1416,7 +1417,9 @@ void ConstraintsGenerator::applyDeferredCallConstraints() {
                         Deferred.FormalFunc);
                   }
                 });
-    EarlyCallInterfaceMerged += applyCallInterfaceMergePolicy();
+    if (!ListMode) {
+      EarlyCallInterfaceMerged += applyCallInterfaceMergePolicy();
+    }
     RunSubphase(BottomUpSubstage::DeferredCallSubtype,
                 DeferredCallConstraints.size(), [&] {
                   for (const auto &Deferred : DeferredCallConstraints) {

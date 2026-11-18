@@ -20,6 +20,10 @@ namespace notdec::mlsub {
 struct MergeListGroup {
   // Optional human-readable label.  The reader accepts files without one.
   std::string id;
+  // Analysis unit (SCC name) that produced the group.  List mode routes a
+  // group to the generator that owns the unit, which also keeps a user merge
+  // from silently crossing a level/module boundary.
+  std::string unit;
   std::vector<ValueSelector> members;
 };
 

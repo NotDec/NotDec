@@ -98,6 +98,10 @@ class MLsubRecovery {
   std::string EmitPostConstraintStateDir;
   std::string LoadPostConstraintStateDir;
   std::string EmitMergeListPath;
+  bool UseMergeList = false;
+  std::string MergeListPath;
+  std::map<std::string, std::vector<std::vector<ExtValuePtr>>>
+      MergeGroupsByUnit;
   int TypeRecoveryLevel = 0;
   bool ThrowOnDiagnosticStop = true;
   std::string FailureReason;
@@ -172,6 +176,10 @@ public:
   void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
   void setEmitMergeListPath(std::string Path) {
     EmitMergeListPath = std::move(Path);
+  }
+  void setMergeListMode(std::string Path) {
+    UseMergeList = true;
+    MergeListPath = std::move(Path);
   }
   void setPostConstraintCheckpointDirectories(std::string EmitDir,
                                               std::string LoadDir) {
@@ -258,6 +266,7 @@ public:
                              const llvm::json::Value &Spec);
   // 形成单独分析的SCC群。（按需复制多态函数）
   void prepareSCC(llvm::CallGraph &CG);
+  void loadMergeList();
   void bottomUpPhase();
   void recordPolyCallEvidence(llvm::Function &Target,
                               const binarysub::SimpleType &ActualFunc);

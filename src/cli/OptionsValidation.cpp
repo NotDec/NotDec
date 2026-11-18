@@ -95,6 +95,24 @@ std::optional<std::string> validateOptions(const DriverOptions &Opts) {
   if (HasPostConstraintCheckpoint && Opts.Opts.trLevel < 2) {
     return "post-constraint checkpoint options require --tr-level >= 2.";
   }
+  if (Opts.Opts.useMergeList && Opts.Opts.mergeListPath.empty()) {
+    return "--merge-mode=list requires --merge-list=<path>.";
+  }
+  if (!Opts.Opts.useMergeList && !Opts.Opts.mergeListPath.empty()) {
+    return "--merge-list requires --merge-mode=list.";
+  }
+  if (Opts.Opts.useMergeList && !Opts.Opts.loadPostConstraintState.empty()) {
+    return "--merge-mode=list cannot be combined with "
+           "--load-post-constraint-state (the checkpoint already contains "
+           "the merge decisions).";
+  }
+  if (Opts.Opts.useMergeList && !Opts.Opts.emitMergeList.empty()) {
+    return "--merge-mode=list cannot re-export --emit-merge-list; run "
+           "auto mode to produce a list.";
+  }
+  if (Opts.Opts.useMergeList && Opts.Opts.trLevel < 2) {
+    return "--merge-mode=list requires --tr-level >= 2.";
+  }
   if (!Opts.Opts.loadPostConstraintState.empty() &&
       !Opts.Opts.mergeEvalDir.empty()) {
     return "--load-post-constraint-state cannot currently be combined with "

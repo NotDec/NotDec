@@ -241,6 +241,9 @@ void MLsubRecovery::runImpl() {
   }
 
   prepareSCC(*CallG);
+  if (UseMergeList) {
+    loadMergeList();
+  }
 
   if (!LoadPostConstraintStateDir.empty()) {
     loadPostConstraintState(LoadPostConstraintStateDir, ModuleSHA256Hex);
@@ -1487,6 +1490,58 @@ void MLsubRecovery::writePolyCallEvidenceReport() const {
                << " (" << Rows.size() << " positions)\n";
 }
 
+void MLsubRecovery::loadMergeList() {
+  MergeList List;
+  std::string Error;
+  if (!readMergeList(MergeListPath, List, Error)) {
+    llvm::errs() << "Error: " << Error << "\n";
+    std::abort();
+  }
+
+  std::vector<ValueSelector> Selectors;
+  for (const MergeListGroup &Group : List.groups) {
+    if (Group.unit.empty()) {
+      llvm::errs() << "Error: merge-list group '" << Group.id
+                   << "' has no unit; regenerate it with --emit-merge-list\n";
+      std::abort();
+    }
+    Selectors.insert(Selectors.end(), Group.members.begin(),
+                     Group.members.end());
+  }
+
+  std::vector<ExtValuePtr> Resolved;
+  if (!tryResolveValueSelectors(Mod, Selectors, Resolved, Error)) {
+    llvm::errs() << "Error: " << Error << "\n";
+    std::abort();
+  }
+
+  std::set<std::string> KnownUnits;
+  for (const SCCData &Data : AG.AllSCCs) {
+    KnownUnits.insert(Data.SCCName);
+  }
+
+  MergeGroupsByUnit.clear();
+  std::size_t Offset = 0;
+  for (const MergeListGroup &Group : List.groups) {
+    std::vector<ExtValuePtr> Members;
+    Members.reserve(Group.members.size());
+    for (std::size_t I = 0; I < Group.members.size(); ++I) {
+      Members.push_back(Resolved[Offset + I]);
+    }
+    Offset += Group.members.size();
+    if (KnownUnits.count(Group.unit) == 0) {
+      llvm::errs() << "Error: merge-list group '" << Group.id
+                   << "' names unknown unit '" << Group.unit << "'\n";
+      std::abort();
+    }
+    MergeGroupsByUnit[Group.unit].push_back(std::move(Members));
+  }
+
+  llvm::errs() << "Info: loaded merge list " << MergeListPath << " ("
+               << List.groups.size() << " group(s), "
+               << MergeGroupsByUnit.size() << " unit(s))\n";
+}
+
 void MLsubRecovery::bottomUpPhase() {
   const bool ConstraintDiag = diagEnabled("timing");
   std::optional<BottomUpTiming> TotalTiming;
@@ -1587,6 +1642,13 @@ void MLsubRecovery::bottomUpPhase() {
 #endif
     if (!EmitMergeListPath.empty()) {
       Data.Generator->enableMergeJournal();
+    }
+    if (UseMergeList) {
+      Data.Generator->setListMode(true);
+      auto Found = MergeGroupsByUnit.find(Data.SCCName);
+      if (Found != MergeGroupsByUnit.end()) {
+        Data.Generator->setMergeGroups(Found->second);
+      }
     }
     if (WantPolyCallEvidence) {
       Data.Generator->OnCallActuals =
@@ -1902,6 +1964,9 @@ void MLsubRecovery::bottomUpPhase() {
     Measure(BottomUpStage::PostSummaryDeferredCalls,
             [&] { Data.Generator->applyDeferredCallConstraints(); });
     Measure(BottomUpStage::PostSummaryCallInterfaceMerge, [&] {
+      if (Data.Generator->ListMode) {
+        return;
+      }
       auto Merged = Data.Generator->applyCallInterfaceMergePolicy();
       if (Merged != 0) {
         llvm::errs()
@@ -1911,6 +1976,9 @@ void MLsubRecovery::bottomUpPhase() {
       }
     });
     Measure(BottomUpStage::PostSummaryFieldFollowupMerge, [&] {
+      if (Data.Generator->ListMode) {
+        return;
+      }
       auto Merged =
           Data.Generator->applyStructPtrFieldFollowupMergePolicy();
       if (Merged != 0) {
@@ -2004,6 +2072,7 @@ void MLsubRecovery::bottomUpPhase() {
       }
       auto Part = Data.Generator->buildMergeList();
       for (auto &Group : Part.groups) {
+        Group.unit = Data.SCCName;
         if (Seen.insert(Group.members).second) {
           List.groups.push_back(std::move(Group));
         }
@@ -2024,8 +2093,15 @@ void MLsubRecovery::bottomUpPhase() {
       llvm::errs() << "Error: " << Error << "\n";
       std::abort();
     }
-    llvm::errs() << "Info: wrote merge list " << EmitMergeListPath
-                 << " (" << List.groups.size() << " group(s))\n";
+    std::size_t EventCount = 0;
+    for (const auto &Data : AG.AllSCCs) {
+      if (Data.Generator) {
+        EventCount += Data.Generator->CommittedMergeEvents.size();
+      }
+    }
+    llvm::errs() << "Info: wrote merge list " << EmitMergeListPath << " ("
+                 << List.groups.size() << " group(s), " << EventCount
+                 << " journal event(s))\n";
   }
   writePolyCallEvidenceReport();
 }
@@ -3373,12 +3449,14 @@ SimpleType ConstraintsGenerator::convertSimpleType(ExtValuePtr Val) {
   } else if (auto CA = std::get_if<ConstantAddr>(&Val)) {
     // as field access.
     auto res = binarysub::fresh_variable(lvl, getSize(Val));
-    if (auto Offset = getSigned64ConstantAddress(*CA->Val)) {
-      std::vector<std::pair<std::string, SimpleType>> fields;
-      fields.push_back({OffsetRange{.offset = *Offset}.str(), res});
-      addSubtype(MemoryType, binarysub::make_record(std::move(fields)));
+    if (!MaterializingMergeTargets) {
+      if (auto Offset = getSigned64ConstantAddress(*CA->Val)) {
+        std::vector<std::pair<std::string, SimpleType>> fields;
+        fields.push_back({OffsetRange{.offset = *Offset}.str(), res});
+        addSubtype(MemoryType, binarysub::make_record(std::move(fields)));
+      }
+      addSubtype(res, binarysub::make_record({}));
     }
-    addSubtype(res, binarysub::make_record({}));
     return res;
   }
   llvm::errs() << __FILE__ << ":" << __LINE__ << ": "
@@ -3440,7 +3518,12 @@ ConstraintsGenerator::makeFunctionAggregateReturnRecord(llvm::Function &Func) {
       Func.getReturnType(), [&](unsigned Index, llvm::Type *FieldTy) {
         auto Slot = getOrInsertNode(ReturnValue{
             .Func = &Func, .Index = static_cast<int32_t>(Index)});
-        addSubtype(makeAggregateReturnFieldSeed(FieldTy, PointerSize), Slot);
+        auto Seed = makeAggregateReturnFieldSeed(FieldTy, PointerSize);
+        if (DeferFunctionTypeSeeds) {
+          FunctionSeedConstraints.push_back({Seed, Slot});
+        } else {
+          addSubtype(Seed, Slot);
+        }
         return Slot;
       });
 }

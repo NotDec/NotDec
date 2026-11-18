@@ -90,6 +90,7 @@ void ConstraintsGenerator::createFunctionNodes() {
   });
   CurrentConstraintStats = {};
   auto Start = startBottomUpPhase(ConstraintDiagEnabled);
+  DeferFunctionTypeSeeds = true;
   for (const llvm::Function *Func1 : SortedSCCs) {
     auto Func = const_cast<llvm::Function *>(Func1);
     auto F = createNode(Func);
@@ -103,10 +104,29 @@ void ConstraintsGenerator::createFunctionNodes() {
                 ? makeFunctionAggregateReturnRecord(*Func)
                 : createNode(ReturnValue{.Func = Func});
     }
-    addSubtype(binarysub::make_function(Args, Ret), F);
+    FunctionSeedConstraints.push_back(
+        {binarysub::make_function(Args, Ret), F});
   }
+  DeferFunctionTypeSeeds = false;
+  // The pre-merge must happen after every function/argument/return node exists
+  // but before the function-type seeds are installed.  Keep it inside this
+  // function: bottomUpPhase() pre-creates callee nodes before their run(), so a
+  // deferred seed must not wait until run() or callers would see an
+  // unconstrained callee.
+  if (ListMode && !MergeGroups.empty()) {
+    applyPreMergeGroups();
+  }
+  addFunctionNodeConstraints();
   FunctionNodeTiming =
       finishBottomUpPhase(Start, CurrentConstraintStats, ConstraintDiagEnabled);
+}
+
+void ConstraintsGenerator::addFunctionNodeConstraints() {
+  auto Seeds = std::move(FunctionSeedConstraints);
+  FunctionSeedConstraints.clear();
+  for (const auto &[Lhs, Rhs] : Seeds) {
+    addSubtype(Lhs, Rhs);
+  }
 }
 
 BottomUpTiming ConstraintsGenerator::run() {
@@ -160,6 +180,9 @@ BottomUpTiming ConstraintsGenerator::run() {
     materializeDeferredPtrAdds();
   });
   Measure(BottomUpStage::CallInterfaceMerge, [&] {
+    if (ListMode) {
+      return;
+    }
     auto Merged = applyCallInterfaceMergePolicy();
     llvm::errs() << "Info: transactional call interface merge policy merged "
                  << Merged << " pair(s)\n";
@@ -173,7 +196,7 @@ BottomUpTiming ConstraintsGenerator::run() {
     }
   });
   Measure(BottomUpStage::StructSlotMerge, [&] {
-    if (!EnableStructPtrLoadStoreMerge) {
+    if (ListMode || !EnableStructPtrLoadStoreMerge) {
       return;
     }
     auto Merged = applyStructPtrLoadStoreMergePolicy();
@@ -181,13 +204,18 @@ BottomUpTiming ConstraintsGenerator::run() {
                  << Merged << " pair(s)\n";
   });
   Measure(BottomUpStage::FieldFollowupMerge, [&] {
+    if (ListMode) {
+      return;
+    }
     auto Merged = applyStructPtrFieldFollowupMergePolicy();
     llvm::errs() << "Info: struct pointer field follow-up merge policy merged "
                  << Merged << " pair(s)\n";
   });
   // Round two, second pass: late constraints and late field evidence can have
   // queued more pairs since the first pass.
-  recheckDeferredRoundOneMerges();
+  if (!ListMode) {
+    recheckDeferredRoundOneMerges();
+  }
   ActiveBottomUpTimingContext = nullptr;
   if (FrameNoNonFrameMerge || FrameNoCrossFunctionMerge) {
     llvm::errs() << "Info: frame merge vetoes nonframe=" << FrameVetoNonFrame
@@ -374,11 +402,13 @@ bool ConstraintsGenerator::configureConstraintContext(
   bool HasHook = true;
   // Host hook for the event log's func= filter (idempotent).
   binarysub::event_log_set_owner_resolver(&resolveEventOwner);
-  Context.shouldMergeSameLevelVarVar =
-      [this](const SimpleType &LHS, const SimpleType &RHS)
-      -> binarysub::expected<bool, binarysub::Error> {
-    return shouldMergeSameFunctionStructPtrSubtype(LHS, RHS);
-  };
+  if (!ListMode) {
+    Context.shouldMergeSameLevelVarVar =
+        [this](const SimpleType &LHS, const SimpleType &RHS)
+        -> binarysub::expected<bool, binarysub::Error> {
+      return shouldMergeSameFunctionStructPtrSubtype(LHS, RHS);
+    };
+  }
   Context.shouldMergeReverseEdgeVariables =
       [this](const SimpleType &LHS, const SimpleType &RHS)
       -> binarysub::expected<bool, binarysub::Error> {
@@ -482,28 +512,30 @@ bool ConstraintsGenerator::configureConstraintContext(
   // The bound-added and nested-rewrite hooks below rescan direct variable
   // neighbors whenever pointer/struct evidence changes. An existing direct
   // edge therefore needs no policy recheck until one of those hooks fires.
-  Context.mergePolicyRechecksOnEvidenceChange = true;
-  Context.onVariableNonVarBoundAdded =
-      [this](const SimpleType &Var, const SimpleType &Bound,
-             binarysub::BoundPolarity Polarity,
-             const binarysub::EnqueueMergeFn &EnqueueMerge)
-      -> binarysub::expected<void, binarysub::Error> {
-    if (Var) {
-      StructEvidenceMemo.erase(Var.get());
-    }
-    return onVariableNonVarBoundAdded(Var, Bound, Polarity, EnqueueMerge);
-  };
-  Context.onVariableNestedBoundRewritten =
-      [this](const SimpleType &User, const SimpleType &OldBound,
-             const SimpleType &NewBound,
-             const binarysub::EnqueueMergeFn &EnqueueMerge)
-      -> binarysub::expected<void, binarysub::Error> {
-    if (User) {
-      StructEvidenceMemo.erase(User.get());
-    }
-    return onVariableNestedBoundRewritten(User, OldBound, NewBound,
-                                          EnqueueMerge);
-  };
+  if (!ListMode) {
+    Context.mergePolicyRechecksOnEvidenceChange = true;
+    Context.onVariableNonVarBoundAdded =
+        [this](const SimpleType &Var, const SimpleType &Bound,
+               binarysub::BoundPolarity Polarity,
+               const binarysub::EnqueueMergeFn &EnqueueMerge)
+        -> binarysub::expected<void, binarysub::Error> {
+      if (Var) {
+        StructEvidenceMemo.erase(Var.get());
+      }
+      return onVariableNonVarBoundAdded(Var, Bound, Polarity, EnqueueMerge);
+    };
+    Context.onVariableNestedBoundRewritten =
+        [this](const SimpleType &User, const SimpleType &OldBound,
+               const SimpleType &NewBound,
+               const binarysub::EnqueueMergeFn &EnqueueMerge)
+        -> binarysub::expected<void, binarysub::Error> {
+      if (User) {
+        StructEvidenceMemo.erase(User.get());
+      }
+      return onVariableNestedBoundRewritten(User, OldBound, NewBound,
+                                            EnqueueMerge);
+    };
+  }
   Context.onVariableMerged = [this](const binarysub::MergeEvent &Event) {
     recordMergeJournalEvent(Event);
     if (Event.from) {
@@ -2763,10 +2795,49 @@ void ConstraintsGenerator::recordMergeJournalEvent(
       Event.origin == binarysub::MergeOrigin::ReverseEdgeRule) {
     return;
   }
+  // onVariableMerged() runs after `fromVar->mergedInto` is set, so resolving
+  // Event.from here would already return Event.into.  V2N has not moved the
+  // keys yet (that happens after merge_variable_into returns), so read the
+  // exact class keys instead.
+  const SimpleType &From = Event.from;
+  const SimpleType &Into = Event.into;
+  if (!From || !Into || From.get() == Into.get()) {
+    return;
+  }
+
+  auto ChooseAnchor = [&](const SimpleType &Root)
+      -> std::optional<ExtValuePtr> {
+    auto Found = V2N.rev().find(Root);
+    if (Found == V2N.rev().end()) {
+      return std::nullopt;
+    }
+    std::optional<ExtValuePtr> Anchor;
+    std::optional<ValueSelector> Best;
+    for (const ExtValuePtr &Value : Found->second) {
+      ValueSelector Selector;
+      std::string Error;
+      if (!tryMakeValueSelector(Value, Selector, Error)) {
+        continue;
+      }
+      if (!Best || Selector < *Best) {
+        Best = Selector;
+        Anchor = Value;
+      }
+    }
+    return Anchor;
+  };
+
+  auto FromAnchor = ChooseAnchor(From);
+  auto IntoAnchor = ChooseAnchor(Into);
+  if (!FromAnchor || !IntoAnchor) {
+    return;
+  }
+
   auto &Target = MergeJournalTransactions.empty()
                      ? CommittedMergeEvents
                      : MergeJournalTransactions.back();
-  Target.push_back({Event.from, Event.into, Event.origin});
+  Target.push_back({From, Into, std::move(FromAnchor), std::move(IntoAnchor),
+                    Event.origin});
 }
 
 MergeList ConstraintsGenerator::buildMergeList() const {
@@ -2775,50 +2846,62 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     return List;
   }
 
-  // Values behind each current root.  V2N.merge() has already moved the keys
-  // of the classes that survived, so this is the post-merge partition.
-  std::map<const binarysub::TypeNode *, std::vector<ExtValuePtr>> ValuesByRoot;
-  for (const auto &Entry : V2N.rev()) {
-    auto Root = binarysub::resolve_variable(Entry.first);
-    if (!Root) {
-      continue;
+  // Build the equality relation from the merge events themselves, not from
+  // the final V2N classes: a final class can contain members that only joined
+  // through a reverse-edge, and freezing those would change the replay.
+  std::map<ValueSelector, ValueSelector> Parent;
+  std::function<ValueSelector(const ValueSelector &)> Find =
+      [&](const ValueSelector &Selector) -> ValueSelector {
+    auto Found = Parent.find(Selector);
+    if (Found == Parent.end() || Found->second == Selector) {
+      return Selector;
     }
-    auto &Values = ValuesByRoot[Root.get()];
-    Values.insert(Values.end(), Entry.second.begin(), Entry.second.end());
-  }
+    auto Root = Find(Found->second);
+    Found->second = Root;
+    return Root;
+  };
+  auto Unite = [&](const ValueSelector &Left, const ValueSelector &Right) {
+    auto LeftRoot = Find(Left);
+    auto RightRoot = Find(Right);
+    if (LeftRoot == RightRoot) {
+      return;
+    }
+    // The representative of this local union-find is only used to group
+    // members for the file; the replay picks the smallest variable id.
+    Parent[RightRoot] = LeftRoot;
+  };
 
-  // A class is exported only if a committed heuristic merge touched it.  Pure
-  // reverse-edge classes are left for the replay run to recreate itself.
-  std::set<const binarysub::TypeNode *> HeuristicRoots;
+  std::set<ValueSelector> AllSelectors;
   for (const MergeJournalEntry &Event : CommittedMergeEvents) {
-    auto From = binarysub::resolve_variable(Event.From);
-    auto Into = binarysub::resolve_variable(Event.Into);
-    if (From) {
-      HeuristicRoots.insert(From.get());
+    if (!Event.FromAnchor || !Event.IntoAnchor) {
+      continue;
     }
-    if (Into) {
-      HeuristicRoots.insert(Into.get());
+    ValueSelector FromSelector;
+    ValueSelector IntoSelector;
+    std::string Error;
+    if (!tryMakeValueSelector(*Event.FromAnchor, FromSelector, Error) ||
+        !tryMakeValueSelector(*Event.IntoAnchor, IntoSelector, Error)) {
+      continue;
     }
+    AllSelectors.insert(FromSelector);
+    AllSelectors.insert(IntoSelector);
+    Parent.emplace(FromSelector, FromSelector);
+    Parent.emplace(IntoSelector, IntoSelector);
+    Unite(FromSelector, IntoSelector);
   }
 
-  for (const auto *Root : HeuristicRoots) {
-    auto Found = ValuesByRoot.find(Root);
-    if (Found == ValuesByRoot.end()) {
+  std::map<ValueSelector, std::vector<ValueSelector>> Components;
+  for (const ValueSelector &Selector : AllSelectors) {
+    Components[Find(Selector)].push_back(Selector);
+  }
+  for (auto &[Root, Members] : Components) {
+    (void)Root;
+    if (Members.size() < 2) {
       continue;
     }
-    std::set<ValueSelector> Selectors;
-    for (const ExtValuePtr &Value : Found->second) {
-      ValueSelector Selector;
-      std::string Error;
-      if (tryMakeValueSelector(Value, Selector, Error)) {
-        Selectors.insert(std::move(Selector));
-      }
-    }
-    if (Selectors.size() < 2) {
-      continue;
-    }
+    std::sort(Members.begin(), Members.end());
     MergeListGroup Group;
-    Group.members.assign(Selectors.begin(), Selectors.end());
+    Group.members = std::move(Members);
     List.groups.push_back(std::move(Group));
   }
 
@@ -2833,6 +2916,87 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     List.groups[Index].id = "g" + std::to_string(Index);
   }
   return List;
+}
+
+void ConstraintsGenerator::applyPreMergeGroups() {
+  if (MergeGroups.empty()) {
+    return;
+  }
+  MaterializingMergeTargets = true;
+  std::size_t MergedPairs = 0;
+  for (const auto &Group : MergeGroups) {
+    std::vector<SimpleType> Roots;
+    for (const ExtValuePtr &Value : Group) {
+      if (std::get_if<ConstantAddr>(&Value) != nullptr ||
+          std::get_if<StackObject>(&Value) != nullptr ||
+          std::get_if<HeapObject>(&Value) != nullptr) {
+        llvm::errs() << "Error: this merge-list selector kind is not supported "
+                        "yet (constant address / stack object / heap object)\n";
+        std::abort();
+      }
+      auto *Owner = getExtValueFunction(Value);
+      if (Owner != nullptr && SCCs.count(Owner) == 0) {
+        llvm::errs() << "Error: merge-list value belongs to "
+                     << Owner->getName() << ", outside this analysis unit\n";
+        std::abort();
+      }
+      auto Node = getOrInsertNode(Value);
+      if (!Node || !Node->isVariableState()) {
+        llvm::errs() << "Error: merge-list target is not a type variable\n";
+        std::abort();
+      }
+      auto Root = binarysub::resolve_variable(Node);
+      if (std::find(Roots.begin(), Roots.end(), Root) == Roots.end()) {
+        Roots.push_back(Root);
+      }
+    }
+    if (Roots.size() < 2) {
+      continue;
+    }
+    auto *First = Roots.front()->getAsVariableState();
+    if (First == nullptr) {
+      llvm::errs() << "Error: merge-list group contains a non-variable\n";
+      std::abort();
+    }
+    for (const auto &Root : Roots) {
+      auto *Var = Root->getAsVariableState();
+      if (Var == nullptr || Var->level != First->level ||
+          Var->size != First->size) {
+        llvm::errs() << "Error: merge-list group crosses level or size\n";
+        std::abort();
+      }
+    }
+    SimpleType Rep = Roots.front();
+    for (const auto &Root : Roots) {
+      if (Root->getAsVariableState()->id <
+          Rep->getAsVariableState()->id) {
+        Rep = Root;
+      }
+    }
+    auto *RepVar = Rep->getAsVariableState();
+    for (const auto &Root : Roots) {
+      if (Root.get() == Rep.get()) {
+        continue;
+      }
+      auto *Var = Root->getAsVariableState();
+      if (!Var->lowerBounds.empty() || !Var->upperBounds.empty()) {
+        llvm::errs() << "Error: merge-list target already has bounds; "
+                        "pre-merge must run before constraints\n";
+        std::abort();
+      }
+      maybeUnifyPNDiffTypeVariablePair(Root, Rep);
+      addMergeNode(Root, Rep);
+      Var->mergedInto = Rep;
+      if (RepVar->externalHandle == nullptr) {
+        RepVar->externalHandle = Var->externalHandle;
+      }
+      Var->externalHandle = nullptr;
+      ++MergedPairs;
+    }
+  }
+  MaterializingMergeTargets = false;
+  llvm::errs() << "Info: list mode pre-merged " << MergedPairs
+               << " variable pair(s)\n";
 }
 
 void ConstraintsGenerator::configurePNDiffCallbacks() {

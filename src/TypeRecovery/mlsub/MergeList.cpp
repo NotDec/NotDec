@@ -64,6 +64,9 @@ bool writeMergeList(llvm::StringRef path, const MergeList &list,
     if (!group.id.empty()) {
       groupObject["id"] = group.id;
     }
+    if (!group.unit.empty()) {
+      groupObject["unit"] = group.unit;
+    }
     llvm::json::Array members;
     members.reserve(group.members.size());
     for (const ValueSelector &member : group.members) {
@@ -136,6 +139,9 @@ bool readMergeList(llvm::StringRef path, MergeList &list, std::string &Error) {
     MergeListGroup group;
     if (auto id = groupObject->getString("id")) {
       group.id = id->str();
+    }
+    if (auto unit = groupObject->getString("unit")) {
+      group.unit = unit->str();
     }
     auto *members = groupObject->getArray("members");
     if (members == nullptr) {

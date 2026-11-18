@@ -406,6 +406,13 @@ struct ConstraintsGenerator {
   struct MergeJournalEntry {
     SimpleType From;
     SimpleType Into;
+    // One anchor per side, chosen by the smallest stable selector among the
+    // class values at merge time.  The list is an equivalence relation, so a
+    // single representative per side is enough; exporting every class member
+    // would freeze members that only joined through a reverse-edge and change
+    // the replay.
+    std::optional<ExtValuePtr> FromAnchor;
+    std::optional<ExtValuePtr> IntoAnchor;
     binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
   };
   bool MergeJournalEnabled = false;
@@ -420,6 +427,28 @@ struct ConstraintsGenerator {
   // are taken from the graph's current V2N so members that joined through a
   // reverse-edge are included with the class the heuristic actually saw.
   MergeList buildMergeList() const;
+
+  // List mode: heuristic merge policies are off, reverse-edge stays on.  The
+  // groups are applied after the function/argument/return nodes exist but
+  // before any function-type or visitor constraint is added, so the union is
+  // a pure merge over empty bound sets.
+  bool ListMode = false;
+  std::vector<std::vector<ExtValuePtr>> MergeGroups;
+  void setListMode(bool Value = true) { ListMode = Value; }
+  void setMergeGroups(std::vector<std::vector<ExtValuePtr>> Groups) {
+    MergeGroups = std::move(Groups);
+  }
+  void applyPreMergeGroups();
+
+  // Node-only materialization: creating a merge target must not add the
+  // ConstantAddr record bounds early.  The visitor adds them later through the
+  // representative.
+  bool MaterializingMergeTargets = false;
+
+  // Function-type constraints are deferred so pre-merge can run first.
+  bool DeferFunctionTypeSeeds = false;
+  std::vector<std::pair<SimpleType, SimpleType>> FunctionSeedConstraints;
+  void addFunctionNodeConstraints();
 
   void configurePNDiffCallbacks();
   bool configureConstraintContext(binarysub::ConstraintContext &Context);
