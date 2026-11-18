@@ -20,6 +20,7 @@ struct Options {
   std::string emitTRInputIR;
   std::string emitPostConstraintState;
   std::string loadPostConstraintState;
+  std::string emitMergeList;
   bool frozenTRInputIR = false;
   bool mergeStructPtrLoadStore = true;
   std::vector<std::string> primitiveSemanticLatticeFiles;

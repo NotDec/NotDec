@@ -46,6 +46,7 @@
 
 #include "TypeRecovery/mlsub/EVMStoreEvidence.h"
 #include "TypeRecovery/mlsub/MergePolicyEval.h"
+#include "TypeRecovery/mlsub/MergeList.h"
 #include "TypeRecovery/mlsub/Types.h"
 #include "binarysub/EventLog.h"
 #include "binarysub/PNDiff.h"
@@ -397,6 +398,29 @@ struct ConstraintsGenerator {
   std::size_t MergeLocalRetries = 0;
 
   void addMergeNode(SimpleType From, SimpleType To);
+
+  // Automatic mode journal: records heuristic merges so they can be exported
+  // as a merge list and replayed before constraints.  Reverse-edge merges are
+  // deliberately excluded.  A transaction stack keeps speculative call-slot
+  // plans out of the exported list when they roll back.
+  struct MergeJournalEntry {
+    SimpleType From;
+    SimpleType Into;
+    binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
+  };
+  bool MergeJournalEnabled = false;
+  std::vector<MergeJournalEntry> CommittedMergeEvents;
+  std::vector<std::vector<MergeJournalEntry>> MergeJournalTransactions;
+  void enableMergeJournal() { MergeJournalEnabled = true; }
+  void beginMergeJournalTransaction();
+  void commitMergeJournalTransaction();
+  void rollbackMergeJournalTransaction();
+  void recordMergeJournalEvent(const binarysub::MergeEvent &Event);
+  // Build the final classes touched by a committed heuristic merge.  Values
+  // are taken from the graph's current V2N so members that joined through a
+  // reverse-edge are included with the class the heuristic actually saw.
+  MergeList buildMergeList() const;
+
   void configurePNDiffCallbacks();
   bool configureConstraintContext(binarysub::ConstraintContext &Context);
   // A successful merge discovers field follow-ups for the merged owner and

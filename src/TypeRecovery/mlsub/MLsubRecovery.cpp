@@ -15,6 +15,7 @@
 #include "notdec/TypeRecovery/mlsub/HTypeNormalize.h"
 #include "notdec/TypeRecovery/mlsub/AllocatorBoundaryAnalysis.h"
 #include "notdec/TypeRecovery/mlsub/PolymorphicMarking.h"
+#include "notdec/TypeRecovery/mlsub/MergeList.h"
 #include "notdec/TypeRecovery/mlsub/Metadata.h"
 #include "notdec/TypeRecovery/mlsub/MLsubInternal.h"
 #include "notdec/TypeRecovery/mlsub/PolymorphicPositions.h"
@@ -1584,6 +1585,9 @@ void MLsubRecovery::bottomUpPhase() {
 #ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
     Data.Generator->BoundOrigins = RecoveryBoundOrigins;
 #endif
+    if (!EmitMergeListPath.empty()) {
+      Data.Generator->enableMergeJournal();
+    }
     if (WantPolyCallEvidence) {
       Data.Generator->OnCallActuals =
           [this](llvm::Function &Target, const SimpleType &ActualFunc) {
@@ -1990,6 +1994,38 @@ void MLsubRecovery::bottomUpPhase() {
       printBottomUpSubphaseTimingFields(Subphase);
       llvm::errs() << "\n";
     }
+  }
+  if (!EmitMergeListPath.empty()) {
+    MergeList List;
+    std::set<std::vector<ValueSelector>> Seen;
+    for (const auto &Data : AG.AllSCCs) {
+      if (!Data.Generator) {
+        continue;
+      }
+      auto Part = Data.Generator->buildMergeList();
+      for (auto &Group : Part.groups) {
+        if (Seen.insert(Group.members).second) {
+          List.groups.push_back(std::move(Group));
+        }
+      }
+    }
+    std::sort(List.groups.begin(), List.groups.end(),
+              [](const MergeListGroup &Left, const MergeListGroup &Right) {
+                if (Left.members.empty() || Right.members.empty()) {
+                  return Left.members.size() < Right.members.size();
+                }
+                return Left.members.front() < Right.members.front();
+              });
+    for (std::size_t Index = 0; Index < List.groups.size(); ++Index) {
+      List.groups[Index].id = "g" + std::to_string(Index);
+    }
+    std::string Error;
+    if (!writeMergeList(EmitMergeListPath, List, Error)) {
+      llvm::errs() << "Error: " << Error << "\n";
+      std::abort();
+    }
+    llvm::errs() << "Info: wrote merge list " << EmitMergeListPath
+                 << " (" << List.groups.size() << " group(s))\n";
   }
   writePolyCallEvidenceReport();
 }

@@ -97,6 +97,7 @@ class MLsubRecovery {
   std::string MergeEvalDir;
   std::string EmitPostConstraintStateDir;
   std::string LoadPostConstraintStateDir;
+  std::string EmitMergeListPath;
   int TypeRecoveryLevel = 0;
   bool ThrowOnDiagnosticStop = true;
   std::string FailureReason;
@@ -169,6 +170,9 @@ public:
       : Mod(Mod), MAM(MAM) {}
 
   void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
+  void setEmitMergeListPath(std::string Path) {
+    EmitMergeListPath = std::move(Path);
+  }
   void setPostConstraintCheckpointDirectories(std::string EmitDir,
                                               std::string LoadDir) {
     EmitPostConstraintStateDir = std::move(EmitDir);

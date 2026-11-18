@@ -879,6 +879,7 @@ static std::size_t applyTransactionalCallSlotMergePolicy(
     const std::size_t EvalCheckpoint =
         CG.MergeEval ? CG.MergeEval->badUnionCheckpoint() : 0;
     binarysub::SimpleTypeTransaction Transaction;
+    CG.beginMergeJournalTransaction();
     CG.emitTypeRecoveryTrace("[call-merge-tx:begin] id=" +
                              std::to_string(TransactionId) + " target=" +
                              TargetName);
@@ -1056,6 +1057,7 @@ static std::size_t applyTransactionalCallSlotMergePolicy(
 
     if (RuntimeFailure) {
       Transaction.rollback();
+      CG.rollbackMergeJournalTransaction();
       if (CG.MergeEval) {
         CG.MergeEval->rollbackBadUnions(EvalCheckpoint);
       }
@@ -1085,6 +1087,7 @@ static std::size_t applyTransactionalCallSlotMergePolicy(
     }
 
     Transaction.commit();
+    CG.commitMergeJournalTransaction();
     for (const auto &Pending : Effects.PNDiffUnifies) {
       CG.unifyPNDiffValueGroups(Pending.LeftValues, Pending.RightValues,
                                Pending.Lhs, Pending.Rhs);

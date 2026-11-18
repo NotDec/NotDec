@@ -152,6 +152,13 @@ static cl::opt<std::string> loadPostConstraintState(
     cl::init(""), cl::value_desc("directory"), cl::Optional,
     cl::cat(NotdecCat));
 
+static cl::opt<std::string> emitMergeList(
+    "emit-merge-list",
+    cl::desc("Export the heuristic variable-merge classes selected by the "
+             "automatic merge pass to this JSON file."),
+    cl::init(""), cl::value_desc("merge-list.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
 namespace notdec::cli {
 
 int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
@@ -170,6 +177,7 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.frozenTRInputIR = frozenTRInputIR;
   Out.Opts.emitPostConstraintState = emitPostConstraintState;
   Out.Opts.loadPostConstraintState = loadPostConstraintState;
+  Out.Opts.emitMergeList = emitMergeList;
   Out.Opts.fastWorkDir = fastWorkDir;
   Out.Opts.primitiveSemanticLatticeFiles.assign(
       primitiveSemanticLatticeFiles.begin(), primitiveSemanticLatticeFiles.end());

@@ -39,6 +39,7 @@ struct PipelineOptions {
   bool MergeStructPtrLoadStore = true;
   std::string EmitPostConstraintState;
   std::string LoadPostConstraintState;
+  std::string EmitMergeListPath;
 };
 
 struct PassEnv {
@@ -63,6 +64,7 @@ struct PassEnv {
   std::string MergeEvalDir;
   std::string EmitPostConstraintState;
   std::string LoadPostConstraintState;
+  std::string EmitMergeListPath;
   int TypeRecoveryLevel = 0;
   bool MergeStructPtrLoadStore = false;
 

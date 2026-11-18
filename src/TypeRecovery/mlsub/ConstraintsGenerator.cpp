@@ -505,6 +505,7 @@ bool ConstraintsGenerator::configureConstraintContext(
                                           EnqueueMerge);
   };
   Context.onVariableMerged = [this](const binarysub::MergeEvent &Event) {
+    recordMergeJournalEvent(Event);
     if (Event.from) {
       StructEvidenceMemo.erase(Event.from.get());
     }
@@ -690,6 +691,7 @@ bool ConstraintsGenerator::tryMergeVariablesForPolicy(
   // 就整体回滚并按“未合并”返回。不做新事务、不嵌套。
   const bool FrameGuard = FrameNoPolicyMerge && ContextPtr != nullptr;
   bool FrameRefused = false;
+  bool JournalOpen = false;
   binarysub::expected<void, binarysub::Error> Result;
   if ((MergeLocalRetry || FrameGuard) && ContextPtr != nullptr) {
     bool Coexist = false;
@@ -713,10 +715,16 @@ bool ConstraintsGenerator::tryMergeVariablesForPolicy(
       };
     }
     binarysub::SimpleTypeTransaction Tx;
+    beginMergeJournalTransaction();
+    JournalOpen = MergeJournalEnabled;
     Result = binarysub::merge_variable_into(From, Into, MergeObserver,
                                             ContextPtr);
     if (FrameRefused) {
       Tx.rollback();
+      if (JournalOpen) {
+        rollbackMergeJournalTransaction();
+        JournalOpen = false;
+      }
       ++FramePolicyMergesRefused;
       emitTypeRecoveryTrace("[merge-policy:" + Policy.str() +
                             ":frame-refused] from=" +
@@ -727,21 +735,33 @@ bool ConstraintsGenerator::tryMergeVariablesForPolicy(
     }
     if (Result && Coexist) {
       Tx.rollback();
+      if (JournalOpen) {
+        rollbackMergeJournalTransaction();
+        JournalOpen = false;
+      }
       ++MergeLocalConflicts;
       ++MergeLocalRetries;
       // The merged variables are restored by the rollback; redo the same merge
       // with the store->load coupling suppressed for this attempt.
       Context.suppressStoreToLoad = true;
+      beginMergeJournalTransaction();
+      JournalOpen = MergeJournalEnabled;
       Result = binarysub::merge_variable_into(From, Into, MergeObserver,
                                               &Context);
     } else {
       Tx.commit();
     }
   } else {
+    beginMergeJournalTransaction();
+    JournalOpen = MergeJournalEnabled;
     Result = binarysub::merge_variable_into(From, Into, MergeObserver,
                                             ContextPtr);
   }
   if (!Result) {
+    if (JournalOpen) {
+      rollbackMergeJournalTransaction();
+      JournalOpen = false;
+    }
     emitTypeRecoveryTrace("[merge-policy:" + Policy.str() +
                           ":skip] from=" + binarysub::debug_string(From) +
                           " into=" + binarysub::debug_string(Into) +
@@ -776,6 +796,10 @@ bool ConstraintsGenerator::tryMergeVariablesForPolicy(
       collectStructPtrFieldFollowupMergeCandidatesForMergedOwner(Into);
   FollowupSink.insert(FollowupSink.end(), FieldFollowups.begin(),
                       FieldFollowups.end());
+  if (JournalOpen) {
+    commitMergeJournalTransaction();
+    JournalOpen = false;
+  }
   emitTypeRecoveryTrace("[merge-policy:" + Policy.str() +
                         "] from=" + binarysub::debug_string(From) +
                         " into=" + binarysub::debug_string(Into) +
@@ -2705,6 +2729,110 @@ void ConstraintsGenerator::addMergeNode(SimpleType From, SimpleType To) {
     MergeEval->observeValueMapMerge(From, To, MovedValues);
   }
   V2N.merge(From, To);
+}
+
+void ConstraintsGenerator::beginMergeJournalTransaction() {
+  if (!MergeJournalEnabled) {
+    return;
+  }
+  MergeJournalTransactions.emplace_back();
+}
+
+void ConstraintsGenerator::commitMergeJournalTransaction() {
+  if (!MergeJournalEnabled || MergeJournalTransactions.empty()) {
+    return;
+  }
+  auto Events = std::move(MergeJournalTransactions.back());
+  MergeJournalTransactions.pop_back();
+  auto &Target = MergeJournalTransactions.empty()
+                     ? CommittedMergeEvents
+                     : MergeJournalTransactions.back();
+  Target.insert(Target.end(), Events.begin(), Events.end());
+}
+
+void ConstraintsGenerator::rollbackMergeJournalTransaction() {
+  if (!MergeJournalEnabled || MergeJournalTransactions.empty()) {
+    return;
+  }
+  MergeJournalTransactions.pop_back();
+}
+
+void ConstraintsGenerator::recordMergeJournalEvent(
+    const binarysub::MergeEvent &Event) {
+  if (!MergeJournalEnabled ||
+      Event.origin == binarysub::MergeOrigin::ReverseEdgeRule) {
+    return;
+  }
+  auto &Target = MergeJournalTransactions.empty()
+                     ? CommittedMergeEvents
+                     : MergeJournalTransactions.back();
+  Target.push_back({Event.from, Event.into, Event.origin});
+}
+
+MergeList ConstraintsGenerator::buildMergeList() const {
+  MergeList List;
+  if (CommittedMergeEvents.empty()) {
+    return List;
+  }
+
+  // Values behind each current root.  V2N.merge() has already moved the keys
+  // of the classes that survived, so this is the post-merge partition.
+  std::map<const binarysub::TypeNode *, std::vector<ExtValuePtr>> ValuesByRoot;
+  for (const auto &Entry : V2N.rev()) {
+    auto Root = binarysub::resolve_variable(Entry.first);
+    if (!Root) {
+      continue;
+    }
+    auto &Values = ValuesByRoot[Root.get()];
+    Values.insert(Values.end(), Entry.second.begin(), Entry.second.end());
+  }
+
+  // A class is exported only if a committed heuristic merge touched it.  Pure
+  // reverse-edge classes are left for the replay run to recreate itself.
+  std::set<const binarysub::TypeNode *> HeuristicRoots;
+  for (const MergeJournalEntry &Event : CommittedMergeEvents) {
+    auto From = binarysub::resolve_variable(Event.From);
+    auto Into = binarysub::resolve_variable(Event.Into);
+    if (From) {
+      HeuristicRoots.insert(From.get());
+    }
+    if (Into) {
+      HeuristicRoots.insert(Into.get());
+    }
+  }
+
+  for (const auto *Root : HeuristicRoots) {
+    auto Found = ValuesByRoot.find(Root);
+    if (Found == ValuesByRoot.end()) {
+      continue;
+    }
+    std::set<ValueSelector> Selectors;
+    for (const ExtValuePtr &Value : Found->second) {
+      ValueSelector Selector;
+      std::string Error;
+      if (tryMakeValueSelector(Value, Selector, Error)) {
+        Selectors.insert(std::move(Selector));
+      }
+    }
+    if (Selectors.size() < 2) {
+      continue;
+    }
+    MergeListGroup Group;
+    Group.members.assign(Selectors.begin(), Selectors.end());
+    List.groups.push_back(std::move(Group));
+  }
+
+  std::sort(List.groups.begin(), List.groups.end(),
+            [](const MergeListGroup &Left, const MergeListGroup &Right) {
+              if (Left.members.empty() || Right.members.empty()) {
+                return Left.members.size() < Right.members.size();
+              }
+              return Left.members.front() < Right.members.front();
+            });
+  for (std::size_t Index = 0; Index < List.groups.size(); ++Index) {
+    List.groups[Index].id = "g" + std::to_string(Index);
+  }
+  return List;
 }
 
 void ConstraintsGenerator::configurePNDiffCallbacks() {
