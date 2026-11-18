@@ -216,3 +216,11 @@
   1. 为 call-slot synthetic 两侧引入“调用点 + slot + 侧”的稳定键（针对性较强）；
   2. 为所有 synthetic variable 引入创建点稳定键/节点表（更通用，但工作量大）。
   当前不继续 B。
+
+### 追加诊断：mergedInto 链搜索
+
+- 提交 `???`：`ChooseAnchor` 不再只看 `V2N.rev()` 的精确根键，而是沿 `mergedInto`
+  链查找属于该侧的成员，避免 call-slot 事务中 V2N 尚未搬移键时误判为 synthetic。
+- `fortune` 结果不变：仍然 9 个事件没有 anchor，说明这 9 个事件的两侧确实没有
+  value-backed 成员，而不是 V2N 键位置问题。
+- 小样例 `10_BottomUp1` 的 auto/list 四份类型输出仍逐字节一致。
