@@ -2805,30 +2805,55 @@ void ConstraintsGenerator::recordMergeJournalEvent(
     return;
   }
 
-  auto ChooseAnchor = [&](const SimpleType &Root)
-      -> std::optional<ExtValuePtr> {
-    auto Found = V2N.rev().find(Root);
-    if (Found == V2N.rev().end()) {
-      return std::nullopt;
+  // V2N keys are moved only after a policy merge commits.  Inside a
+  // transactional plan (call-slot) several merges happen before that, so a
+  // value-backed member can still be keyed under a node that merged into
+  // `Root` earlier.  Follow the mergedInto chain and stop at `Other`, which is
+  // the side that `Root` was just merged into.
+  auto BelongsTo = [&](const SimpleType &Key, const SimpleType &Root,
+                       const SimpleType &Other) {
+    auto Current = Key;
+    while (Current) {
+      if (Current.get() == Root.get()) {
+        return true;
+      }
+      if (Current.get() == Other.get()) {
+        return false;
+      }
+      auto *Var = Current->getAsVariableState();
+      if (Var == nullptr || !Var->mergedInto) {
+        return false;
+      }
+      Current = Var->mergedInto;
     }
+    return false;
+  };
+
+  auto ChooseAnchor = [&](const SimpleType &Root, const SimpleType &Other)
+      -> std::optional<ExtValuePtr> {
     std::optional<ExtValuePtr> Anchor;
     std::optional<ValueSelector> Best;
-    for (const ExtValuePtr &Value : Found->second) {
-      ValueSelector Selector;
-      std::string Error;
-      if (!tryMakeValueSelector(Value, Selector, Error)) {
+    for (const auto &Entry : V2N.rev()) {
+      if (!BelongsTo(Entry.first, Root, Other)) {
         continue;
       }
-      if (!Best || Selector < *Best) {
-        Best = Selector;
-        Anchor = Value;
+      for (const ExtValuePtr &Value : Entry.second) {
+        ValueSelector Selector;
+        std::string Error;
+        if (!tryMakeValueSelector(Value, Selector, Error)) {
+          continue;
+        }
+        if (!Best || Selector < *Best) {
+          Best = Selector;
+          Anchor = Value;
+        }
       }
     }
     return Anchor;
   };
 
-  auto FromAnchor = ChooseAnchor(From);
-  auto IntoAnchor = ChooseAnchor(Into);
+  auto FromAnchor = ChooseAnchor(From, Into);
+  auto IntoAnchor = ChooseAnchor(Into, From);
   if (!FromAnchor || !IntoAnchor) {
     ++MergeJournalSyntheticSkipped;
     if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
