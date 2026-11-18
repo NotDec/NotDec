@@ -416,6 +416,7 @@ struct ConstraintsGenerator {
     binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
   };
   bool MergeJournalEnabled = false;
+  std::size_t MergeJournalSyntheticSkipped = 0;
   std::vector<MergeJournalEntry> CommittedMergeEvents;
   std::vector<std::vector<MergeJournalEntry>> MergeJournalTransactions;
   void enableMergeJournal() { MergeJournalEnabled = true; }

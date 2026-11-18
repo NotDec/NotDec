@@ -2102,14 +2102,17 @@ void MLsubRecovery::bottomUpPhase() {
       std::abort();
     }
     std::size_t EventCount = 0;
+    std::size_t SkippedSynthetic = 0;
     for (const auto &Data : AG.AllSCCs) {
       if (Data.Generator) {
         EventCount += Data.Generator->CommittedMergeEvents.size();
+        SkippedSynthetic += Data.Generator->MergeJournalSyntheticSkipped;
       }
     }
     llvm::errs() << "Info: wrote merge list " << EmitMergeListPath << " ("
                  << List.groups.size() << " group(s), " << EventCount
-                 << " journal event(s))\n";
+                 << " journal event(s), " << SkippedSynthetic
+                 << " skipped without a stable value key)\n";
   }
   writePolyCallEvidenceReport();
 }

@@ -2830,6 +2830,24 @@ void ConstraintsGenerator::recordMergeJournalEvent(
   auto FromAnchor = ChooseAnchor(From);
   auto IntoAnchor = ChooseAnchor(Into);
   if (!FromAnchor || !IntoAnchor) {
+    ++MergeJournalSyntheticSkipped;
+    if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
+      auto Describe = [](const SimpleType &Ty) {
+        auto *Var = Ty ? Ty->getAsVariableState() : nullptr;
+        if (Var == nullptr) {
+          return std::string("<non-variable>");
+        }
+        return "vs#" + std::to_string(Var->id) + " lvl=" +
+               std::to_string(Var->level) + " size=" +
+               std::to_string(Var->size) + " lb=" +
+               std::to_string(Var->lowerBounds.size()) + " ub=" +
+               std::to_string(Var->upperBounds.size());
+      };
+      llvm::errs() << "[merge-journal:no-anchor] origin="
+                   << binarysub::merge_origin_name(Event.origin)
+                   << " from=" << Describe(From)
+                   << " into=" << Describe(Into) << "\n";
+    }
     return;
   }
 
