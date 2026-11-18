@@ -433,12 +433,15 @@ struct ConstraintsGenerator {
   // before any function-type or visitor constraint is added, so the union is
   // a pure merge over empty bound sets.
   bool ListMode = false;
+  bool LateMergeList = false;
   std::vector<std::vector<ExtValuePtr>> MergeGroups;
   void setListMode(bool Value = true) { ListMode = Value; }
+  void setLateMergeList(bool Value = true) { LateMergeList = Value; }
   void setMergeGroups(std::vector<std::vector<ExtValuePtr>> Groups) {
     MergeGroups = std::move(Groups);
   }
   void applyPreMergeGroups();
+  void applyLateMergeGroups();
 
   // Node-only materialization: creating a merge target must not add the
   // ConstantAddr record bounds early.  The visitor adds them later through the

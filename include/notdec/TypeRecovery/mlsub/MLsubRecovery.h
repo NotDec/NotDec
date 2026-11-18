@@ -47,6 +47,10 @@ struct ConstraintsGenerator;
 struct SCCData {
   std::vector<llvm::CallGraphNode *> Nodes;
   std::string SCCName;
+  // Order-independent key for merge-list routing.  SCCName follows Data.Nodes
+  // order, which is not a stable external identity; UnitKey is the sorted
+  // function-name list and is what persisted merge lists store.
+  std::string UnitKey;
   std::set<llvm::Function *> SCCSet;
   std::shared_ptr<ConstraintsGenerator> Generator;
   unsigned int level = 0;
@@ -99,6 +103,7 @@ class MLsubRecovery {
   std::string LoadPostConstraintStateDir;
   std::string EmitMergeListPath;
   bool UseMergeList = false;
+  bool LateMergeList = false;
   std::string MergeListPath;
   std::map<std::string, std::vector<std::vector<ExtValuePtr>>>
       MergeGroupsByUnit;
@@ -181,6 +186,7 @@ public:
     UseMergeList = true;
     MergeListPath = std::move(Path);
   }
+  void setLateMergeList(bool Value) { LateMergeList = Value; }
   void setPostConstraintCheckpointDirectories(std::string EmitDir,
                                               std::string LoadDir) {
     EmitPostConstraintStateDir = std::move(EmitDir);

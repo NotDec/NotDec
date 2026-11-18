@@ -113,7 +113,7 @@ void ConstraintsGenerator::createFunctionNodes() {
   // function: bottomUpPhase() pre-creates callee nodes before their run(), so a
   // deferred seed must not wait until run() or callers would see an
   // unconstrained callee.
-  if (ListMode && !MergeGroups.empty()) {
+  if (ListMode && !LateMergeList && !MergeGroups.empty()) {
     applyPreMergeGroups();
   }
   addFunctionNodeConstraints();
@@ -2997,6 +2997,83 @@ void ConstraintsGenerator::applyPreMergeGroups() {
   MaterializingMergeTargets = false;
   llvm::errs() << "Info: list mode pre-merged " << MergedPairs
                << " variable pair(s)\n";
+}
+
+void ConstraintsGenerator::applyLateMergeGroups() {
+  if (!ListMode || MergeGroups.empty()) {
+    return;
+  }
+  std::size_t MergedPairs = 0;
+  std::size_t FailedPairs = 0;
+  for (const auto &Group : MergeGroups) {
+    std::vector<SimpleType> Roots;
+    for (const ExtValuePtr &Value : Group) {
+      auto Node = getOrInsertNode(Value);
+      if (!Node || !Node->isVariableState()) {
+        llvm::errs() << "Warning: late merge target is not a type variable\n";
+        continue;
+      }
+      auto Root = binarysub::resolve_variable(Node);
+      if (std::find(Roots.begin(), Roots.end(), Root) == Roots.end()) {
+        Roots.push_back(Root);
+      }
+    }
+    if (Roots.size() < 2) {
+      continue;
+    }
+    auto *First = Roots.front()->getAsVariableState();
+    if (First == nullptr) {
+      continue;
+    }
+    bool Compatible = true;
+    for (const auto &Root : Roots) {
+      auto *Var = Root->getAsVariableState();
+      if (Var == nullptr || Var->level != First->level ||
+          Var->size != First->size) {
+        Compatible = false;
+        break;
+      }
+    }
+    if (!Compatible) {
+      llvm::errs() << "Warning: late merge group crosses level or size\n";
+      ++FailedPairs;
+      continue;
+    }
+    SimpleType Rep = Roots.front();
+    for (const auto &Root : Roots) {
+      if (Root->getAsVariableState()->id <
+          Rep->getAsVariableState()->id) {
+        Rep = Root;
+      }
+    }
+    for (const auto &Root : Roots) {
+      if (Root.get() == Rep.get()) {
+        continue;
+      }
+      binarysub::ConstraintContext Context;
+      configureConstraintContext(Context);
+      std::vector<std::pair<SimpleType, SimpleType>> PNDiffUnifies;
+      auto Observer = [&](const SimpleType &Lhs, const SimpleType &Rhs) {
+        PNDiffUnifies.push_back({Lhs, Rhs});
+      };
+      PNDiffUnifies.push_back({Root, Rep});
+      auto Result =
+          binarysub::merge_variable_into(Root, Rep, Observer, &Context);
+      if (!Result) {
+        ++FailedPairs;
+        llvm::errs() << "Warning: late merge failed: " << Result.error().msg
+                     << "\n";
+        continue;
+      }
+      for (const auto &[Lhs, Rhs] : PNDiffUnifies) {
+        maybeUnifyPNDiffTypeVariablePair(Lhs, Rhs);
+      }
+      addMergeNode(Root, Rep);
+      ++MergedPairs;
+    }
+  }
+  llvm::errs() << "Info: list mode late-merged " << MergedPairs
+               << " variable pair(s), failed=" << FailedPairs << "\n";
 }
 
 void ConstraintsGenerator::configurePNDiffCallbacks() {

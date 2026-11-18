@@ -95,6 +95,9 @@ std::optional<std::string> validateOptions(const DriverOptions &Opts) {
   if (HasPostConstraintCheckpoint && Opts.Opts.trLevel < 2) {
     return "post-constraint checkpoint options require --tr-level >= 2.";
   }
+  if (Opts.Opts.lateMergeList && !Opts.Opts.useMergeList) {
+    return "--merge-apply=late requires --merge-mode=list.";
+  }
   if (Opts.Opts.useMergeList && Opts.Opts.mergeListPath.empty()) {
     return "--merge-mode=list requires --merge-list=<path>.";
   }

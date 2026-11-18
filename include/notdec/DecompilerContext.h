@@ -22,6 +22,7 @@ struct Options {
   std::string loadPostConstraintState;
   std::string emitMergeList;
   bool useMergeList = false;
+  bool lateMergeList = false;
   std::string mergeListPath;
   bool frozenTRInputIR = false;
   bool mergeStructPtrLoadStore = true;

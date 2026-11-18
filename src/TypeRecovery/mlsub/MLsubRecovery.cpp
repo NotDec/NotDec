@@ -1517,7 +1517,7 @@ void MLsubRecovery::loadMergeList() {
 
   std::set<std::string> KnownUnits;
   for (const SCCData &Data : AG.AllSCCs) {
-    KnownUnits.insert(Data.SCCName);
+    KnownUnits.insert(Data.UnitKey);
   }
 
   MergeGroupsByUnit.clear();
@@ -1645,7 +1645,8 @@ void MLsubRecovery::bottomUpPhase() {
     }
     if (UseMergeList) {
       Data.Generator->setListMode(true);
-      auto Found = MergeGroupsByUnit.find(Data.SCCName);
+      Data.Generator->setLateMergeList(LateMergeList);
+      auto Found = MergeGroupsByUnit.find(Data.UnitKey);
       if (Found != MergeGroupsByUnit.end()) {
         Data.Generator->setMergeGroups(Found->second);
       }
@@ -2063,6 +2064,13 @@ void MLsubRecovery::bottomUpPhase() {
       llvm::errs() << "\n";
     }
   }
+  if (UseMergeList && LateMergeList) {
+    for (auto &Data : AG.AllSCCs) {
+      if (Data.Generator && Data.Generator->ListMode) {
+        Data.Generator->applyLateMergeGroups();
+      }
+    }
+  }
   if (!EmitMergeListPath.empty()) {
     MergeList List;
     std::set<std::vector<ValueSelector>> Seen;
@@ -2072,7 +2080,7 @@ void MLsubRecovery::bottomUpPhase() {
       }
       auto Part = Data.Generator->buildMergeList();
       for (auto &Group : Part.groups) {
-        Group.unit = Data.SCCName;
+        Group.unit = Data.UnitKey;
         if (Seen.insert(Group.members).second) {
           List.groups.push_back(std::move(Group));
         }
@@ -3423,6 +3431,24 @@ void MLsubRecovery::prepareSCC(CallGraph &CG) {
     }
     if (!Name.empty()) {
       Data.SCCName = Name;
+    }
+    // Merge lists are persisted across processes, so they must key the SCC by
+    // its function set, not by the CallGraphNode order used for SCCName.
+    std::vector<std::string> StableNames;
+    StableNames.reserve(SCCSet.size());
+    for (auto *Fn : SCCSet) {
+      StableNames.push_back(Fn->getName().str());
+    }
+    std::sort(StableNames.begin(), StableNames.end());
+    Data.UnitKey.clear();
+    for (const auto &StableName : StableNames) {
+      if (!Data.UnitKey.empty()) {
+        Data.UnitKey += ",";
+      }
+      Data.UnitKey += StableName;
+    }
+    if (Data.UnitKey.empty()) {
+      Data.UnitKey = Data.SCCName;
     }
     // write the SCC index to file
     if (SCCsCatalog) {
