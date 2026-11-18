@@ -209,6 +209,13 @@ Assertion `OpInd >= 0 && ... && User->getOperand(OpInd) == *V &&
 属于 llvm2c 的跟进项。因此 ctest 当前为 50/53：`#5`/`#9`（既有的结构器期望漂移，见
 §5.1）加上这一条 `sysy-tests`。
 
+**2026-11-18 已修复**：根因不是 User/OpInd 记错，而是
+`ConstantDataSequential` 没有 operand 列表、元素站点被当成 operand 检查；另外语料继续
+暴露了 stacksave/stackrestore、typed VLA alloca、record 常量聚合、type-punned GEP 和
+fmuladd 五个 clang 22 形态。子模块提交 `0290156`、`39043ab`，顶层指针 `789ba18a`；
+SysY 99/99 生成成功，顶层 ctest 变为 **51/53**（只剩 #5/#9）。详见
+`logs/20261118-01-llvm2c-sysy-clang22-fixes.md`。
+
 ### 5.4 P3.1 单测目标改名（`d5c06f6a`）
 
 `unittests/Retypd/MLsubGeneratorTest.cpp` 已不存在的 TU 同名：改为
