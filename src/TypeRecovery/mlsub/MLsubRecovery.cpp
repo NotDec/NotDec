@@ -3767,10 +3767,16 @@ SimpleType ConstraintsGenerator::convertSimpleTypeVal(Value *Val,
     return binarysub::make_variable(
         lvl, getSize(getExtValuePtr(C, User, OpInd)));
   } else if (auto arg = dyn_cast<Argument>(Val)) { // for function argument
+    if (std::getenv("NOTDEC_TRACE_VALUE_VARS") != nullptr) {
+      llvm::errs() << "[value-var:arg] " << *arg << "\n";
+    }
     return binarysub::make_variable(lvl, getSize(arg));
   }
 
   if (auto *I = dyn_cast<Instruction>(Val)) {
+    if (std::getenv("NOTDEC_TRACE_VALUE_VARS") != nullptr) {
+      llvm::errs() << "[value-var:inst] " << *I << "\n";
+    }
     return binarysub::make_variable(lvl, getSize(I));
   }
   llvm::errs()

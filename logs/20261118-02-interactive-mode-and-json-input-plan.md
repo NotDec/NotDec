@@ -224,3 +224,30 @@
 - `fortune` 结果不变：仍然 9 个事件没有 anchor，说明这 9 个事件的两侧确实没有
   value-backed 成员，而不是 V2N 键位置问题。
 - 小样例 `10_BottomUp1` 的 auto/list 四份类型输出仍逐字节一致。
+
+### 调研：unknown 节点的来源
+
+- 当前唯一稳定键是 checkpoint 的 `ValueSelector`（`kind + toStableString + LLVM type`），
+  它标识 `ExtValuePtr`，不是 `SimpleType` 节点；节点本身只有 run-local 的
+  `VariableState.id`。`buildMergeList` 只能从 V2N 里挑一个 value selector 当 anchor。
+- `fortune.o3.wasm.ll` 自动模式最终图：
+  - 52 个 UType 类、185 个成员；
+  - 52 个 `<unknown>` 成员条目，去重后 37 个 unknown variable id；
+  - 28 个类含 unknown 成员，10 个类完全没有 value-backed 成员；
+  - 但 top-level heuristic merge 里只有 9 个事件因两侧都无 anchor 被跳过。
+- 用 `BINARYSUB_TRACE_VAR_SITES=1` 记录创建点（binarysub `ae0e2fc`）：
+  - `vs#187`、`vs#332`、`vs#82` 来自
+    `ConstraintsGenerator::convertSimpleTypeVal`（MLsubRecovery.cpp:3774），
+    对应实际 IR 值 `i32 %1`、`%57 = call i32 @malloc(i32 800)`、`i32 %_arg_5`；
+  - 其余被跳过的 id（如 2449、2583、2595、2597、2617、2619、2739、2576、2601）
+    来自 `TypeGraphInstantiator::instantiate`（binarysub-core.cpp:2503），
+    即跨 SCC 摘要实例化复制出的变量。
+- 结论：
+  1. unknown 不是单一来源，至少分“实际 IR 值但当前 generator 的 V2N 里找不到 anchor”和
+     “summary instantiation 复制变量”两类；
+  2. 对第一类，IR 稳定键其实存在（值就是 `%1`/`%_arg_5`/`%57`），问题更像是节点与
+     V2N 的对应跨 generator 丢失，可能可以用全局 value 索引或创建时记录 key 解决；
+  3. 对第二类，必须把“实例化调用点 + 源变量 key + target level”带进 `instantiate`，
+     才能给复制变量稳定键。
+- 因此“给所有 unknown 简单配一个键”不成立；可行的缩小版是 B-lite：只给已知会参与
+  merge 的创建点配 provenance key，第一类先补 value key，第二类补 instantiation key。
