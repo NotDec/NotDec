@@ -373,3 +373,25 @@
   重新产生。静态等价类列表本身不足以精确复现 auto 的求解轨迹。
 - 结论：列表模式继续保留为实验路径；auto 仍是默认和权威输出。若以后要精确
   复现，需要记录并重放决策时序，而不是只记录最终等价类。
+
+### A2 归因修正：先前的 “C 的边消失” 例子不成立（`dd5b96c8`）
+
+- 先前用“merge(A,B) replay 触发 C，而 early union 不触发”解释差异，但没有证明
+  为什么 C 的边会消失。这个例子不成立：如果 C 是独立 bound，early union 后它仍然
+  会加到代表元上，reverse-edge 仍能看到它。
+- 增加 `NOTDEC_MERGE_STATS=1`，按 `MergeOrigin` 统计包括递归和 reverse-edge 在内
+  的所有 merge。`fortune` auto：
+  - `host_merge_call` 52
+  - `same_level_var_var_hook` 32
+  - `bound_evidence_rescan` 55
+  - `reverse_edge_rule` 5
+  - total 144
+- 导出的 top-level、非 reverse journal 是 91 个 event；因此 auto 还有
+  5 个 reverse-edge merge 和约 48 个 `topLevel=false` 的递归/重放 merge 没有被
+  导出。之前假设“递归 merge 会从 top-level 重新推出”，这个假设没有被验证。
+- 增加 `NOTDEC_MERGE_JOURNAL_INCLUDE_REVERSE=1` 后导出 96 个 event、9 个组，
+  list 最终仍是 57 个 `ut#` 块，没有回到 auto 的 52；更早把全部事件导出虽然
+  类数回到 52，但只有 32 个类和 auto 相同。这说明不能简单把递归/reverse 事件
+  都冻结成静态组。
+- 目前能确认的是：列表只覆盖 91/144 个 merge，且递归/reverse 事件与中间图绑定；
+  具体是哪 5 个净合并缺失，仍需按事件和最终类做逐项归因，不能再用示意性例子代替。
