@@ -359,3 +359,17 @@
   根配置四份输出一致。
 - 默认 auto 在 `02_ConstantAddr1`、`08_Memory1`、`10_BottomUp1` 上与旧 baseline
   四份输出逐字节一致。
+
+### A2 诊断：列表模式差异来自重放时序（`f029a4f6`）
+
+- 在 `buildMergeList` 增加 `NOTDEC_MERGE_JOURNAL_DIAG` 下的组级校验：把每个
+  journal event 的两侧 anchor 重新 union 后，检查同一个导出组是否落到多个
+  auto 最终 root。`fortune` 上没有任何 `[merge-list:group-roots]` 输出，说明
+  11 个组都没有跨 auto 的最终类，anchor 选择本身是对的。
+- 用空 merge list（`{"version":1,"groups":[]}`）跑 list 模式，最终 64 个 `ut#`
+  块；带完整列表是 57 个；auto 是 52 个。
+- 因此剩余差异不是“列表漏了某个 anchor”，而是前置 union / late 施加改变了
+  后续 reverse-edge 和约束状态，auto 额外得到的 5 个合并没有在列表重放中
+  重新产生。静态等价类列表本身不足以精确复现 auto 的求解轨迹。
+- 结论：列表模式继续保留为实验路径；auto 仍是默认和权威输出。若以后要精确
+  复现，需要记录并重放决策时序，而不是只记录最终等价类。
