@@ -309,3 +309,28 @@
   逐字节一致。
 - 错误路径均返回 1：未知 key、缺 version、`mode=list` 缺 `merges`、引用不存在的
   `merges` 文件。
+
+### B2：summary/signature/extra 显式注入（`9b0381f7`）
+
+- `Options` 增加 `summaryOverride` / `signatureOverride` / `extraConstraints`；
+  `parseCommandLine` 仍从旧的 env 读取作为默认值，根配置通过
+  `applySemanticConfig` 覆盖它们。
+- `PipelineOptions` / `PassEnv` 增加对应字段，`DecompileConfig::build_passes`
+  把 `Options` 复制到 pipeline，`PassEnv::prepareTypeRecoveryContext` 调用
+  `MLsubRecovery::setSemanticInputFiles`。
+- `MLsubRecovery` 的 `SummaryFile` / `SignatureFile` / `ExtraConstraintsFile`
+  从 `const char*` 改成 `std::string`，不再在成员初始化时读 env；
+  `loadOverridesAndPrimitives` 和 extra-constraint 校验改成空值判断。
+- `OptionsValidation` 的 extra-constraint 检查改为读 `Options`，因此
+  `--interactive-config` 和旧 env 走同一套校验。
+- 仍未显式注入：`functions` / `pndiff` 仍通过 `applySemanticConfig` 写 env
+  （`NOTDEC_POLY_FUNCS` / `NOTDEC_PNDIFF_POLICY_OVERRIDE`）；B2 的这两项留到
+  下一次拆分 loader。
+
+验证：
+
+- `10_BottomUp1.ll`：`NOTDEC_SUMMARY_OVERRIDE` 与根配置 `summary_override`
+  四份类型输出逐字节一致。
+- 根配置 `extra_constraints` 在非 frozen `.ll` 上返回 1，校验生效。
+- 默认 auto 在 `02_ConstantAddr1`、`08_Memory1`、`10_BottomUp1` 上四份输出与
+  旧 baseline 逐字节一致。
