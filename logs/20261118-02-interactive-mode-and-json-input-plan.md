@@ -429,7 +429,9 @@
   - `f3f31ef`：只有 observer 非空时才收集 variable copies，避免 auto 默认路径
     额外分配。
 - 顶层 `7b41aadd`：
-  - `MergeList.h` 新增 `MergeListMember`（27 行）和 `ResolvedMergeGroup::Id`；
+  - `MergeList.h` 新增 `MergeListMember`（27 行，`Callsites` 使用
+    `llvm::SmallVector<std::string, 2>`，浅栈内联、深栈堆分配）和
+    `ResolvedMergeGroup::Id`；
     `MergeList.cpp` 版本升到 2（19 行），读写可选 `callsites`，删除所有
     pseudo kind/`pseudo_members` 逻辑，并在写 JSON 前检查 UTF-8。
   - `ConstraintsGenerator.h/.cpp` 新增进程级 `InstantiationProvenance`、

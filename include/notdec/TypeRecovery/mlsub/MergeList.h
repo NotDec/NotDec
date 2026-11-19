@@ -13,6 +13,7 @@
 #include <tuple>
 #include <vector>
 
+#include <llvm/ADT/SmallVector.h>
 #include <llvm/ADT/StringRef.h>
 
 #include "notdec/TypeRecovery/mlsub/ValueSelector.h"
@@ -26,7 +27,9 @@ namespace notdec::mlsub {
 // copy through the same value selector as the original.
 struct MergeListMember {
   ValueSelector Value;
-  std::vector<std::string> Callsites;
+  // Two inline slots cover the common non-nested call; deeper instantiation
+  // chains spill to the heap like llvm::SmallVector.
+  llvm::SmallVector<std::string, 2> Callsites;
 
   bool operator<(const MergeListMember &other) const {
     return std::tie(Value, Callsites) <
