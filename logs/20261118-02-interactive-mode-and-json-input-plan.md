@@ -251,3 +251,34 @@
      才能给复制变量稳定键。
 - 因此“给所有 unknown 简单配一个键”不成立；可行的缩小版是 B-lite：只给已知会参与
   merge 的创建点配 provenance key，第一类先补 value key，第二类补 instantiation key。
+
+### 实现：pseudo value 与 synthetic merge anchor（`b1a53997`）
+
+- `MergeList.h`：新增 `PseudoValueKind` / `PseudoValue`，`MergeListGroup` 增加
+  `pseudoMembers`；`MergeList.cpp` 读写可选 `pseudo_members` 数组。
+- `ConstraintsGenerator`：新增 append-only 的 `NodeValues` / `NodePseudoValues`
+  反向索引，以及 `registerNodeValue`、`registerPseudoValue`、`findRealAnchor`、
+  `findPseudoAnchor`、`findPseudoNode`。索引不随 merge 搬移，查询时沿
+  `mergedInto` 链解析，因此不需要事务日志。
+- `createNode` 和 `convertSimpleTypeVal` 的 Argument/Instruction 分支登记真实值；
+  `MLsubRecovery::bindSummaryPseudoValues` 在 `instantiate_type_graph` 之后按
+  “调用点稳定串 + 结构路径”给复制变量登记 `summary_copy` pseudo value。
+- `buildMergeList` 使用反向索引选 anchor：真实值优先，没有真实值时用 pseudo
+  value；`findRealAnchor` 先用 V2N 的原始 target 校验值仍属于该侧，避免 remap
+  后的陈旧 value 把两个类连在一起。
+- 列表模式：带 pseudo 成员的组不能在前置 union 阶段出现，改为在
+  `bottomUpPhase` 之后调用 `applyLateMergeGroups(OnlySynthetic=true)`；真实组仍然
+  前置 union。`--merge-apply=late` 仍保留为全量 late 诊断。
+- 诊断：`PseudoKeyCollisions` 统计同一 pseudo key 落到不同节点的情况。
+
+验证：
+
+- `fortune.o3.wasm.ll --emit-merge-list`：91 个 top-level event，0 skipped，
+  11 个组，其中 5 个组带 pseudo 成员（共 9 个 pseudo member）。
+- 同一列表 list early：pre-merge 11 对，late-merge 71 对，failed=0。
+- 但最终 `VarOrigins.txt` 仍是 auto 52 个 `ut#` 块、list 57 个；说明“补全
+  anchor”还不足以让列表模式复现 auto，仍需查组内 anchor 是否跨了 auto 的
+  最终类，以及 late 施加时序的影响。
+- `10_BottomUp1` auto/list 四份输出逐字节一致；`16_Poly1` 仅变量名
+  `'k`/`'j` 与代表 origin 不同，归一化后的 ValueTypes/ValueHTypes/ImportantHTypes
+  一致。
