@@ -75,10 +75,36 @@ using namespace llvm;
 
 namespace notdec::mlsub {
 
+namespace {
+
+// A callsite is a stable IR-derived string.  Some call instructions print
+// string constants containing non-UTF-8 bytes; llvm::json::Value asserts on
+// invalid UTF-8.  Escape every non-ASCII byte as \xHH so the same text is
+// valid JSON in the merge list and still compares byte-for-byte on reload.
+std::string escapeNonAsciiForJson(llvm::StringRef Text) {
+  static const char Hex[] = "0123456789abcdef";
+  std::string Out;
+  Out.reserve(Text.size());
+  for (char Char : Text) {
+    const unsigned char Byte = static_cast<unsigned char>(Char);
+    if (Byte < 0x80) {
+      Out.push_back(static_cast<char>(Byte));
+    } else {
+      Out += "\\x";
+      Out.push_back(Hex[Byte >> 4]);
+      Out.push_back(Hex[Byte & 0xf]);
+    }
+  }
+  return Out;
+}
+
+} // namespace
+
 void MLsubRecovery::runImpl() {
   auto &M = const_cast<llvm::Module &>(Mod);
   LoadedPostConstraintState = false;
-  NeedPseudoKeys = !EmitMergeListPath.empty() || UseMergeList;
+  NeedInstantiationKeys = !EmitMergeListPath.empty() || UseMergeList;
+  instantiationProvenance() = InstantiationProvenance{};
   if (!MergeEvalDir.empty()) {
     MergeEval = std::make_shared<MergePolicyEval>(M, MergeEvalDir, PointerSize);
   } else {
@@ -1507,8 +1533,9 @@ void MLsubRecovery::loadMergeList() {
                    << "' has no unit; regenerate it with --emit-merge-list\n";
       std::abort();
     }
-    Selectors.insert(Selectors.end(), Group.members.begin(),
-                     Group.members.end());
+    for (const MergeListMember &Member : Group.members) {
+      Selectors.push_back(Member.Value);
+    }
   }
 
   std::vector<ExtValuePtr> Resolved;
@@ -1526,12 +1553,16 @@ void MLsubRecovery::loadMergeList() {
   std::size_t Offset = 0;
   for (const MergeListGroup &Group : List.groups) {
     ResolvedMergeGroup ResolvedGroup;
+    ResolvedGroup.Id = Group.id;
     ResolvedGroup.Real.reserve(Group.members.size());
-    for (std::size_t I = 0; I < Group.members.size(); ++I) {
-      ResolvedGroup.Real.push_back(Resolved[Offset + I]);
+    for (const MergeListMember &Member : Group.members) {
+      const ExtValuePtr &Value = Resolved[Offset++];
+      if (Member.Callsites.empty()) {
+        ResolvedGroup.Real.push_back(Value);
+      } else {
+        ResolvedGroup.Instantiated.push_back({Member, Value});
+      }
     }
-    Offset += Group.members.size();
-    ResolvedGroup.Pseudo = Group.pseudoMembers;
     if (KnownUnits.count(Group.unit) == 0) {
       llvm::errs() << "Error: merge-list group '" << Group.id
                    << "' names unknown unit '" << Group.unit << "'\n";
@@ -1543,89 +1574,6 @@ void MLsubRecovery::loadMergeList() {
   llvm::errs() << "Info: loaded merge list " << MergeListPath << " ("
                << List.groups.size() << " group(s), "
                << MergeGroupsByUnit.size() << " unit(s))\n";
-}
-
-void MLsubRecovery::bindSummaryPseudoValues(
-    const SimpleType &Source, const SimpleType &Target,
-    const std::string &Context, ConstraintsGenerator &Generator) {
-  if (!Source || !Target || Source.get() == Target.get()) {
-    return;
-  }
-  std::set<std::pair<const binarysub::TypeNode *,
-                     const binarysub::TypeNode *>>
-      Seen;
-  std::function<void(const SimpleType &, const SimpleType &,
-                     const std::string &)>
-      Visit = [&](const SimpleType &S, const SimpleType &T,
-                  const std::string &Path) {
-        if (!S || !T || S.get() == T.get()) {
-          return;
-        }
-        if (!Seen.insert({S.get(), T.get()}).second) {
-          return;
-        }
-        if (auto *SVar = S->getAsVariableState()) {
-          auto *TVar = T->getAsVariableState();
-          if (TVar == nullptr) {
-            return;
-          }
-          Generator.registerPseudoValue(
-              T, PseudoValue{PseudoValueKind::SummaryCopy,
-                             Context + "/" + Path});
-          const std::size_t LowerCount =
-              std::min(SVar->lowerBounds.size(), TVar->lowerBounds.size());
-          for (std::size_t I = 0; I < LowerCount; ++I) {
-            Visit(SVar->lowerBounds[I], TVar->lowerBounds[I],
-                  Path + "/L" + std::to_string(I));
-          }
-          const std::size_t UpperCount =
-              std::min(SVar->upperBounds.size(), TVar->upperBounds.size());
-          for (std::size_t I = 0; I < UpperCount; ++I) {
-            Visit(SVar->upperBounds[I], TVar->upperBounds[I],
-                  Path + "/U" + std::to_string(I));
-          }
-          return;
-        }
-        if (auto *SFunc = S->getAsTFunction()) {
-          auto *TFunc = T->getAsTFunction();
-          if (TFunc == nullptr) {
-            return;
-          }
-          const std::size_t ArgCount =
-              std::min(SFunc->args.size(), TFunc->args.size());
-          for (std::size_t I = 0; I < ArgCount; ++I) {
-            Visit(SFunc->args[I], TFunc->args[I],
-                  Path + "/arg" + std::to_string(I));
-          }
-          Visit(SFunc->result, TFunc->result, Path + "/ret");
-          return;
-        }
-        if (auto *SObj = S->getAsTMemObject()) {
-          auto *TObj = T->getAsTMemObject();
-          if (TObj == nullptr) {
-            return;
-          }
-          std::map<std::string, SimpleType> TargetFields;
-          for (const auto &[Name, Field] : TObj->fields) {
-            TargetFields.emplace(Name, Field);
-          }
-          for (const auto &[Name, Field] : SObj->fields) {
-            auto It = TargetFields.find(Name);
-            if (It != TargetFields.end()) {
-              Visit(Field, It->second, Path + "/f:" + Name);
-            }
-          }
-          if (SObj->directLoad && TObj->directLoad) {
-            Visit(SObj->directLoad->to, TObj->directLoad->to,
-                  Path + "/load");
-          }
-          if (SObj->directStore && TObj->directStore) {
-            Visit(SObj->directStore->to, TObj->directStore->to,
-                  Path + "/store");
-          }
-        }
-      };
-  Visit(Source, Target, "root");
 }
 
 void MLsubRecovery::bottomUpPhase() {
@@ -1731,7 +1679,6 @@ void MLsubRecovery::bottomUpPhase() {
     }
     if (UseMergeList) {
       Data.Generator->setListMode(true);
-      Data.Generator->setLateMergeList(LateMergeList);
       auto Found = MergeGroupsByUnit.find(Data.UnitKey);
       if (Found != MergeGroupsByUnit.end()) {
         Data.Generator->setMergeGroups(Found->second);
@@ -1896,16 +1843,22 @@ void MLsubRecovery::bottomUpPhase() {
             std::string Label = "instantiate-before:" + F->getName().str();
             binarysub::emit_type_graph_summary(Label.c_str());
           }
-          InsFunc = binarysub::instantiate_type_graph(
-              TargetFTy, TargetLevel, static_cast<int>(Data.level));
-          if (NeedPseudoKeys) {
-            const std::string Context =
-                "summary:" +
-                toStableString(getExtValuePtr(Ent.first, nullptr, -1)) + "->" +
-                F->getName().str();
-            bindSummaryPseudoValues(TargetFTy, InsFunc, Context,
-                                    *Data.Generator);
+          binarysub::InstantiationObserver Observer;
+          if (NeedInstantiationKeys) {
+            const std::string Callsite = escapeNonAsciiForJson(
+                toStableString(getExtValuePtr(Ent.first, nullptr, -1)));
+            Observer = [&, Callsite](const SimpleType &Source,
+                                     const SimpleType &Target) {
+              // The source node belongs to the callee generator; the copy is
+              // registered by the caller generator.  Query the source side for
+              // the original value selector, then let the caller own the copy.
+              auto SourceRefs = TargetG->getValueMembers(Source);
+              Data.Generator->registerInstantiatedValue(SourceRefs, Target,
+                                                        Callsite);
+            };
           }
+          InsFunc = binarysub::instantiate_type_graph(
+              TargetFTy, TargetLevel, static_cast<int>(Data.level), Observer);
         }
         // Partial parameter polymorphism.  The function is still instantiated
         // as a whole and the call constraint stays untouched; for the positions
@@ -2159,18 +2112,25 @@ void MLsubRecovery::bottomUpPhase() {
     }
   }
   if (UseMergeList) {
+    std::size_t InstantiatedPairs = 0;
+    for (const auto &Data : AG.AllSCCs) {
+      if (Data.Generator) {
+        InstantiatedPairs += Data.Generator->InstantiatedMergePairs;
+      }
+    }
+    llvm::errs() << "Info: list mode instantiated-merged " << InstantiatedPairs
+                 << " pair(s)\n";
+  }
+  if (UseMergeList) {
     for (auto &Data : AG.AllSCCs) {
-      if (Data.Generator && Data.Generator->ListMode) {
-        // Pseudo groups cannot exist before summary instantiation.  In early
-        // mode only defer those; a late-mode run deliberately defers every
-        // group for the A/B comparison.
-        Data.Generator->applyLateMergeGroups(/*OnlySynthetic=*/!LateMergeList);
+      if (Data.Generator) {
+        Data.Generator->validateInstantiatedMerges();
       }
     }
   }
   if (!EmitMergeListPath.empty()) {
     MergeList List;
-    std::set<std::vector<ValueSelector>> Seen;
+    std::set<std::vector<MergeListMember>> Seen;
     for (const auto &Data : AG.AllSCCs) {
       if (!Data.Generator) {
         continue;

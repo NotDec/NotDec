@@ -41,7 +41,6 @@ struct PipelineOptions {
   std::string LoadPostConstraintState;
   std::string EmitMergeListPath;
   bool UseMergeList = false;
-  bool LateMergeList = false;
   std::string MergeListPath;
   std::string SummaryOverride;
   std::string SignatureOverride;
@@ -75,7 +74,6 @@ struct PassEnv {
   std::string LoadPostConstraintState;
   std::string EmitMergeListPath;
   bool UseMergeList = false;
-  bool LateMergeList = false;
   std::string MergeListPath;
   std::string SummaryOverride;
   std::string SignatureOverride;

@@ -179,13 +179,6 @@ static cl::opt<std::string> mergeListPath(
     cl::init(""), cl::value_desc("merge-list.json"), cl::Optional,
     cl::cat(NotdecCat));
 
-static cl::opt<std::string> mergeApply(
-    "merge-apply",
-    cl::desc("When list mode applies the merge list: early (before "
-             "constraints) or late (after PNDiff/constraints, for A/B)."),
-    cl::init("early"), cl::value_desc("early|late"), cl::Optional,
-    cl::cat(NotdecCat));
-
 namespace notdec::cli {
 
 int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
@@ -234,13 +227,6 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   } else if (mergeMode != "auto") {
     llvm::errs() << "Error: --merge-mode must be 'auto' or 'list', got '"
                  << mergeMode << "'\n";
-    return 1;
-  }
-  if (mergeApply == "late") {
-    Out.Opts.lateMergeList = true;
-  } else if (mergeApply != "early") {
-    llvm::errs() << "Error: --merge-apply must be 'early' or 'late', got '"
-                 << mergeApply << "'\n";
     return 1;
   }
   Out.Opts.fastWorkDir = fastWorkDir;

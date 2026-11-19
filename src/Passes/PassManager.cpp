@@ -183,7 +183,6 @@ void PassEnv::prepareTypeRecoveryContext() {
                             PNDiffPolicy);
   if (UseMergeList) {
     TR->setMergeListMode(MergeListPath);
-    TR->setLateMergeList(LateMergeList);
   }
 }
 
@@ -211,7 +210,6 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   Pipeline.LoadPostConstraintState = Opts.loadPostConstraintState;
   Pipeline.EmitMergeListPath = Opts.emitMergeList;
   Pipeline.UseMergeList = Opts.useMergeList;
-  Pipeline.LateMergeList = Opts.lateMergeList;
   Pipeline.MergeListPath = Opts.mergeListPath;
   Pipeline.SummaryOverride = Opts.summaryOverride;
   Pipeline.SignatureOverride = Opts.signatureOverride;
@@ -313,7 +311,6 @@ bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
   LoadPostConstraintState = Opts.LoadPostConstraintState;
   EmitMergeListPath = Opts.EmitMergeListPath;
   UseMergeList = Opts.UseMergeList;
-  LateMergeList = Opts.LateMergeList;
   MergeListPath = Opts.MergeListPath;
   SummaryOverride = Opts.SummaryOverride;
   SignatureOverride = Opts.SignatureOverride;

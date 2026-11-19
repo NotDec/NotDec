@@ -81,6 +81,18 @@ bool diagEnabled(llvm::StringRef Name);
 // counters lets solveAndLowerTypes() aggregate every SCC without retaining any
 // type graph or debug-output state.
 
+// Process-wide provenance for summary copies.  The instantiation observer runs
+// while one generator copies a callee summary, but the copy is consumed by the
+// caller generator; a process-wide store lets both sides use the same
+// (original value selector, callsite stack) key without threading a pointer
+// through every SCC.  MLsubRecovery clears it at the start of each run.
+struct InstantiationProvenance {
+  std::map<MergeListMember, const binarysub::TypeNode *> ByRef;
+  std::map<const binarysub::TypeNode *, std::vector<MergeListMember>> ByNode;
+  std::size_t Collisions = 0;
+};
+InstantiationProvenance &instantiationProvenance();
+
 struct ConstraintsGenerator {
   long PointerSize = 0;
   std::string Name;
@@ -407,15 +419,14 @@ struct ConstraintsGenerator {
   struct MergeJournalEntry {
     SimpleType From;
     SimpleType Into;
-    // One anchor per side, chosen by the smallest stable selector among the
-    // class values at merge time.  The list is an equivalence relation, so a
-    // single representative per side is enough; exporting every class member
-    // would freeze members that only joined through a reverse-edge and change
-    // the replay.
-    std::optional<ExtValuePtr> FromAnchor;
-    std::optional<ExtValuePtr> IntoAnchor;
-    std::optional<PseudoValue> FromPseudo;
-    std::optional<PseudoValue> IntoPseudo;
+    // One member per side, chosen by the smallest stable key among the class
+    // values at merge time.  A member is a value selector plus an optional
+    // callsite stack; the stack is non-empty only for a summary copy.  The list
+    // is an equivalence relation, so a single member per side is enough;
+    // exporting every class member would freeze members that only joined
+    // through a reverse-edge and change the replay.
+    std::optional<MergeListMember> FromAnchor;
+    std::optional<MergeListMember> IntoAnchor;
     binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
   };
   bool MergeJournalEnabled = false;
@@ -436,38 +447,51 @@ struct ConstraintsGenerator {
   // reverse-edge are included with the class the heuristic actually saw.
   MergeList buildMergeList() const;
 
-  // Reverse index from a type node to the real/synthetic values that created
-  // it.  Runtime-only; pointer keys are fine here because the graph is
-  // single-process.  Merged-away nodes stay in the map and are resolved when
-  // queried, so the index does not need a transaction log.
+  // Reverse index from a type node to the values that created it.  Runtime-only;
+  // pointer keys are fine here because the graph is single-process.  Merged-away
+  // nodes stay in the map and are resolved when queried, so the index does not
+  // need a transaction log.
   std::unordered_map<const binarysub::TypeNode *, std::vector<ExtValuePtr>>
       NodeValues;
-  std::unordered_map<const binarysub::TypeNode *, std::vector<PseudoValue>>
-      NodePseudoValues;
-  std::map<PseudoValue, const binarysub::TypeNode *> PseudoOwners;
-  std::size_t PseudoKeyCollisions = 0;
+  // Summary copies have no ExtValuePtr of their own.  The process-wide
+  // provenance store records the (original value selector, callsite stack)
+  // pair attached by the instantiation observer, so a copy is a first-class
+  // merge target instead of an opaque structural path.  It is cleared at the
+  // start of every MLsub run; see instantiationProvenance().
   void registerNodeValue(const SimpleType &Node, const ExtValuePtr &Value);
-  void registerPseudoValue(const SimpleType &Node, const PseudoValue &Value);
-  std::optional<ExtValuePtr> findRealAnchor(const SimpleType &Root,
-                                            const SimpleType &Other) const;
-  std::optional<PseudoValue> findPseudoAnchor(const SimpleType &Root,
-                                              const SimpleType &Other) const;
-  SimpleType findPseudoNode(const PseudoValue &Value) const;
+  std::vector<MergeListMember> getValueMembers(const SimpleType &Node) const;
+  void registerInstantiatedValue(
+      const std::vector<MergeListMember> &SourceRefs,
+      const SimpleType &Target, llvm::StringRef Callsite);
+  std::optional<MergeListMember> findMergeAnchor(const SimpleType &Root,
+                                                 const SimpleType &Other) const;
+  SimpleType findInstantiatedNode(const MergeListMember &Value) const;
 
-  // List mode: heuristic merge policies are off, reverse-edge stays on.  The
-  // groups are applied after the function/argument/return nodes exist but
-  // before any function-type or visitor constraint is added, so the union is
-  // a pure merge over empty bound sets.
+  // List mode: heuristic merge policies are off, reverse-edge stays on.  Value
+  // variables are merged before the visitor and function-type constraints;
+  // summary copies are merged as soon as the instantiation observer creates
+  // them.  This is the only supported merge timing.
   bool ListMode = false;
-  bool LateMergeList = false;
   std::vector<ResolvedMergeGroup> MergeGroups;
+  struct ListMergeGroupState {
+    SimpleType Representative = nullptr;
+    std::size_t ResolvedMembers = 0;
+  };
+  std::vector<ListMergeGroupState> MergeGroupStates;
+  std::map<MergeListMember, std::vector<std::size_t>>
+      PendingInstantiatedMerges;
+  std::set<MergeListMember> AllInstantiatedKeys;
+  std::set<MergeListMember> ResolvedInstantiatedKeys;
+  // Count of merges performed when a summary copy was created.  Reported by
+  // the driver so an empty/wrong instantiated-member list is visible.
+  std::size_t InstantiatedMergePairs = 0;
+  void validateInstantiatedMerges() const;
   void setListMode(bool Value = true) { ListMode = Value; }
-  void setLateMergeList(bool Value = true) { LateMergeList = Value; }
-  void setMergeGroups(std::vector<ResolvedMergeGroup> Groups) {
-    MergeGroups = std::move(Groups);
-  }
+  void setMergeGroups(std::vector<ResolvedMergeGroup> Groups);
+  void mergeListPair(SimpleType From, SimpleType To);
   void applyPreMergeGroups();
-  void applyLateMergeGroups(bool OnlySynthetic = false);
+  void applyPendingInstantiatedMerge(const MergeListMember &Ref,
+                                     const SimpleType &Target);
 
   // Node-only materialization: creating a merge target must not add the
   // ConstantAddr record bounds early.  The visitor adds them later through the

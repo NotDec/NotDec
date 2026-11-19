@@ -5,13 +5,18 @@
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <map>
+#include <set>
 
 namespace notdec::mlsub {
 namespace {
 
-constexpr std::uint32_t kMergeListFormatVersion = 1;
+// Version 2 replaced the structural `pseudo_members` path with an optional
+// `callsites` stack on each value-selector member.  Version 1 files cannot be
+// replayed unambiguously, so the reader rejects them instead of guessing.
+constexpr std::uint32_t kMergeListFormatVersion = 2;
 
 llvm::StringRef selectorKindName(ValueSelectorKind kind) {
   switch (kind) {
@@ -29,46 +34,6 @@ llvm::StringRef selectorKindName(ValueSelectorKind kind) {
     return "heap_object";
   }
   return "llvm_value";
-}
-
-llvm::StringRef pseudoKindName(PseudoValueKind kind) {
-  switch (kind) {
-  case PseudoValueKind::SummaryCopy:
-    return "summary_copy";
-  case PseudoValueKind::AggregateReturn:
-    return "aggregate_return";
-  case PseudoValueKind::StorageField:
-    return "storage_field";
-  case PseudoValueKind::Override:
-    return "override";
-  case PseudoValueKind::Root:
-    return "root";
-  case PseudoValueKind::Unknown:
-    return "unknown";
-  }
-  return "unknown";
-}
-
-std::optional<PseudoValueKind> parsePseudoKind(llvm::StringRef name) {
-  if (name == "summary_copy") {
-    return PseudoValueKind::SummaryCopy;
-  }
-  if (name == "aggregate_return") {
-    return PseudoValueKind::AggregateReturn;
-  }
-  if (name == "storage_field") {
-    return PseudoValueKind::StorageField;
-  }
-  if (name == "override") {
-    return PseudoValueKind::Override;
-  }
-  if (name == "root") {
-    return PseudoValueKind::Root;
-  }
-  if (name == "unknown") {
-    return PseudoValueKind::Unknown;
-  }
-  return std::nullopt;
 }
 
 std::optional<ValueSelectorKind> parseSelectorKind(llvm::StringRef name) {
@@ -93,6 +58,22 @@ std::optional<ValueSelectorKind> parseSelectorKind(llvm::StringRef name) {
   return std::nullopt;
 }
 
+bool checkUTF8Field(llvm::StringRef Value, llvm::StringRef Field,
+                    std::string &Error) {
+  if (llvm::json::isUTF8(Value)) {
+    return true;
+  }
+  size_t Offset = 0;
+  llvm::json::isUTF8(Value, &Offset);
+  Error = "merge list field '" + Field.str() + "' is not valid UTF-8 at " +
+          std::to_string(Offset);
+  if (Offset < Value.size()) {
+    Error += " byte=" +
+             std::to_string(static_cast<unsigned char>(Value[Offset]));
+  }
+  return false;
+}
+
 } // namespace
 
 bool writeMergeList(llvm::StringRef path, const MergeList &list,
@@ -102,32 +83,42 @@ bool writeMergeList(llvm::StringRef path, const MergeList &list,
   for (const MergeListGroup &group : list.groups) {
     llvm::json::Object groupObject;
     if (!group.id.empty()) {
+      if (!checkUTF8Field(group.id, "group.id", Error)) {
+        return false;
+      }
       groupObject["id"] = group.id;
     }
     if (!group.unit.empty()) {
+      if (!checkUTF8Field(group.unit, "group.unit", Error)) {
+        return false;
+      }
       groupObject["unit"] = group.unit;
     }
     llvm::json::Array members;
     members.reserve(group.members.size());
-    for (const ValueSelector &member : group.members) {
+    for (const MergeListMember &member : group.members) {
       llvm::json::Object memberObject;
-      memberObject["kind"] = selectorKindName(member.kind).str();
-      memberObject["stable"] = member.stable;
-      memberObject["type"] = member.type;
+      if (!checkUTF8Field(member.Value.stable, "member.stable", Error) ||
+          !checkUTF8Field(member.Value.type, "member.type", Error)) {
+        return false;
+      }
+      memberObject["kind"] = selectorKindName(member.Value.kind).str();
+      memberObject["stable"] = member.Value.stable;
+      memberObject["type"] = member.Value.type;
+      if (!member.Callsites.empty()) {
+        llvm::json::Array callsites;
+        callsites.reserve(member.Callsites.size());
+        for (const std::string &callsite : member.Callsites) {
+          if (!checkUTF8Field(callsite, "member.callsites", Error)) {
+            return false;
+          }
+          callsites.push_back(callsite);
+        }
+        memberObject["callsites"] = std::move(callsites);
+      }
       members.push_back(std::move(memberObject));
     }
     groupObject["members"] = std::move(members);
-    llvm::json::Array pseudoMembers;
-    pseudoMembers.reserve(group.pseudoMembers.size());
-    for (const PseudoValue &member : group.pseudoMembers) {
-      llvm::json::Object memberObject;
-      memberObject["kind"] = pseudoKindName(member.kind).str();
-      memberObject["stable"] = member.stable;
-      pseudoMembers.push_back(std::move(memberObject));
-    }
-    if (!pseudoMembers.empty()) {
-      groupObject["pseudo_members"] = std::move(pseudoMembers);
-    }
     groups.push_back(std::move(groupObject));
   }
 
@@ -169,7 +160,14 @@ bool readMergeList(llvm::StringRef path, MergeList &list, std::string &Error) {
   }
   auto version = root->getInteger("version");
   if (!version || *version != kMergeListFormatVersion) {
-    Error = "unsupported merge list version in " + path.str();
+    if (version && *version == 1) {
+      Error = "merge list " + path.str() +
+              " uses format 1, which has no stable instantiated-copy naming; "
+              "regenerate it from an auto run";
+    } else {
+      Error = "unsupported merge list version in " + path.str() +
+              " (expected " + std::to_string(kMergeListFormatVersion) + ")";
+    }
     return false;
   }
   auto *groups = root->getArray("groups");
@@ -200,6 +198,7 @@ bool readMergeList(llvm::StringRef path, MergeList &list, std::string &Error) {
               " is missing the 'members' array";
       return false;
     }
+    std::set<MergeListMember> seenMembers;
     for (std::size_t memberIndex = 0; memberIndex < members->size();
          ++memberIndex) {
       const auto &memberValue = (*members)[memberIndex];
@@ -225,48 +224,49 @@ bool readMergeList(llvm::StringRef path, MergeList &list, std::string &Error) {
                 "' in group " + std::to_string(groupIndex);
         return false;
       }
-      ValueSelector selector;
-      selector.kind = *kind;
-      selector.stable = stable->str();
-      selector.type = type->str();
-      group.members.push_back(std::move(selector));
-    }
-    if (auto *pseudoMembers = groupObject->getArray("pseudo_members")) {
-      for (std::size_t memberIndex = 0; memberIndex < pseudoMembers->size();
-           ++memberIndex) {
-        const auto &memberValue = (*pseudoMembers)[memberIndex];
-        auto *memberObject = memberValue.getAsObject();
-        if (memberObject == nullptr) {
-          Error = "merge list pseudo member " + std::to_string(memberIndex) +
-                  " in group " + std::to_string(groupIndex) +
-                  " must be an object";
-          return false;
+      MergeListMember member;
+      member.Value.kind = *kind;
+      member.Value.stable = stable->str();
+      member.Value.type = type->str();
+      if (auto *callsites = memberObject->getArray("callsites")) {
+        member.Callsites.reserve(callsites->size());
+        for (std::size_t callsiteIndex = 0; callsiteIndex < callsites->size();
+             ++callsiteIndex) {
+          auto callsite = (*callsites)[callsiteIndex].getAsString();
+          if (!callsite) {
+            Error = "merge list member " + std::to_string(memberIndex) +
+                    " in group " + std::to_string(groupIndex) +
+                    " has a non-string callsite";
+            return false;
+          }
+          member.Callsites.push_back(callsite->str());
         }
-        auto kindName = memberObject->getString("kind");
-        auto stable = memberObject->getString("stable");
-        if (!kindName || !stable) {
-          Error = "merge list pseudo member " + std::to_string(memberIndex) +
-                  " in group " + std::to_string(groupIndex) +
-                  " needs string fields kind/stable";
-          return false;
-        }
-        auto kind = parsePseudoKind(*kindName);
-        if (!kind) {
-          Error = "unknown merge list pseudo kind '" + kindName->str() +
-                  "' in group " + std::to_string(groupIndex);
-          return false;
-        }
-        group.pseudoMembers.push_back({*kind, stable->str()});
       }
+      if (!seenMembers.insert(member).second) {
+        Error = "merge list group " + std::to_string(groupIndex) +
+                " contains a duplicate member '" + member.Value.stable + "'";
+        return false;
+      }
+      group.members.push_back(std::move(member));
     }
-    if (group.members.size() + group.pseudoMembers.size() < 2) {
+    if (group.members.size() < 2) {
       Error = "merge list group " + std::to_string(groupIndex) +
               " needs at least two members";
       return false;
     }
+    std::sort(group.members.begin(), group.members.end());
     parsedList.groups.push_back(std::move(group));
   }
 
+  // The file is user-editable, so do not let line order decide which member
+  // becomes the representative or which group is applied first.
+  std::sort(parsedList.groups.begin(), parsedList.groups.end(),
+            [](const MergeListGroup &Left, const MergeListGroup &Right) {
+              if (Left.unit != Right.unit) {
+                return Left.unit < Right.unit;
+              }
+              return Left.members.front() < Right.members.front();
+            });
   list = std::move(parsedList);
   return true;
 }

@@ -1,14 +1,16 @@
 // Equivalence classes of type variables selected by the automatic merge pass.
 //
 // The file is deliberately separate from the checkpoint: it is a user-editable
-// input, not a saved graph.  Members use the same stable ValueSelector as the
-// checkpoint so a list survives process restarts and can be resolved before the
-// type graph exists.  A group means "these values share one type"; direction is
-// not part of the format.
+// input, not a saved graph.  A member is a stable value selector plus an
+// optional callsite stack.  The stack is non-empty only for a summary-copy
+// variable: the selector names the original IR value, and the stack says which
+// instantiation path produced that copy.  A group means "these values share one
+// type"; direction is not part of the format.
 #ifndef NOTDEC_TYPERECOVERY_MLSUB_MERGE_LIST_H
 #define NOTDEC_TYPERECOVERY_MLSUB_MERGE_LIST_H
 
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include <llvm/ADT/StringRef.h>
@@ -17,27 +19,21 @@
 
 namespace notdec::mlsub {
 
-// A synthetic variable has no ExtValuePtr, but it still needs a durable name
-// when a merge decision touches it.  The provenance string is built from the
-// creation context (call site + structural path), not from a runtime ordinal.
-enum class PseudoValueKind : std::uint8_t {
-  SummaryCopy = 1,
-  AggregateReturn = 2,
-  StorageField = 3,
-  Override = 4,
-  Root = 5,
-  Unknown = 6,
-};
+// One member of a merge group.  `Callsites` is empty for a value variable and
+// holds the outermost-to-innermost callsite chain for an instantiated copy.
+// Keeping the chain on the member (instead of inventing a second synthetic key
+// namespace) makes the JSON self-describing and lets the runtime resolve the
+// copy through the same value selector as the original.
+struct MergeListMember {
+  ValueSelector Value;
+  std::vector<std::string> Callsites;
 
-struct PseudoValue {
-  PseudoValueKind kind = PseudoValueKind::Unknown;
-  std::string stable;
-
-  bool operator<(const PseudoValue &other) const {
-    return std::tie(kind, stable) < std::tie(other.kind, other.stable);
+  bool operator<(const MergeListMember &other) const {
+    return std::tie(Value, Callsites) <
+           std::tie(other.Value, other.Callsites);
   }
-  bool operator==(const PseudoValue &other) const {
-    return kind == other.kind && stable == other.stable;
+  bool operator==(const MergeListMember &other) const {
+    return Value == other.Value && Callsites == other.Callsites;
   }
 };
 
@@ -48,22 +44,25 @@ struct MergeListGroup {
   // group to the generator that owns the unit, which also keeps a user merge
   // from silently crossing a level/module boundary.
   std::string unit;
-  std::vector<ValueSelector> members;
-  // Synthetic members are deferred in list mode: their nodes do not exist
-  // before summary instantiation, so the group is applied after bottom-up.
-  std::vector<PseudoValue> pseudoMembers;
+  std::vector<MergeListMember> members;
 };
 
 struct MergeList {
   std::vector<MergeListGroup> groups;
 };
 
-// A merge-list group after its real selectors have been resolved against the
-// current module.  Pseudo members stay symbolic until summary instantiation
-// creates their nodes; list mode defers such groups to the late pass.
+// A merge-list group after its selectors have been resolved against the
+// current module.  Value variables can be merged during Early merge; summary
+// copies are merged when the instantiation observer creates them.
+struct ResolvedInstantiatedMember {
+  MergeListMember Member;
+  ExtValuePtr Value;
+};
+
 struct ResolvedMergeGroup {
+  std::string Id;
   std::vector<ExtValuePtr> Real;
-  std::vector<PseudoValue> Pseudo;
+  std::vector<ResolvedInstantiatedMember> Instantiated;
 };
 
 // Writer used by automatic mode.  Groups and members should already be in
