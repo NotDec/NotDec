@@ -217,6 +217,14 @@ BottomUpTiming ConstraintsGenerator::run() {
     recheckDeferredRoundOneMerges();
   }
   ActiveBottomUpTimingContext = nullptr;
+  if (binarysub::env_flag("NOTDEC_MERGE_STATS")) {
+    for (const auto &[Origin, Count] : MergeOriginCounts) {
+      llvm::errs() << "[merge-stats] " << Name << " origin="
+                   << binarysub::merge_origin_name(
+                          static_cast<binarysub::MergeOrigin>(Origin))
+                   << " count=" << Count << "\n";
+    }
+  }
   if (FrameNoNonFrameMerge || FrameNoCrossFunctionMerge) {
     llvm::errs() << "Info: frame merge vetoes nonframe=" << FrameVetoNonFrame
                  << " cross-function=" << FrameVetoCrossFunction
@@ -537,6 +545,9 @@ bool ConstraintsGenerator::configureConstraintContext(
     };
   }
   Context.onVariableMerged = [this](const binarysub::MergeEvent &Event) {
+    if (binarysub::env_flag("NOTDEC_MERGE_STATS")) {
+      ++MergeOriginCounts[static_cast<int>(Event.origin)];
+    }
     recordMergeJournalEvent(Event);
     if (Event.from) {
       StructEvidenceMemo.erase(Event.from.get());
@@ -2791,8 +2802,11 @@ void ConstraintsGenerator::rollbackMergeJournalTransaction() {
 
 void ConstraintsGenerator::recordMergeJournalEvent(
     const binarysub::MergeEvent &Event) {
+  const bool IncludeReverse =
+      binarysub::env_flag("NOTDEC_MERGE_JOURNAL_INCLUDE_REVERSE");
   if (!MergeJournalEnabled || !Event.topLevel ||
-      Event.origin == binarysub::MergeOrigin::ReverseEdgeRule) {
+      (Event.origin == binarysub::MergeOrigin::ReverseEdgeRule &&
+       !IncludeReverse)) {
     return;
   }
   const SimpleType &From = Event.from;

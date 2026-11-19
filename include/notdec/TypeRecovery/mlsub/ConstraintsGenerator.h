@@ -420,6 +420,10 @@ struct ConstraintsGenerator {
   };
   bool MergeJournalEnabled = false;
   std::size_t MergeJournalSyntheticSkipped = 0;
+  // Diagnostic counters indexed by binarysub::MergeOrigin.  Unlike the
+  // journal, these count recursive and reverse-edge merges too, which is what
+  // an attribution of the list/auto difference needs.
+  std::map<int, std::size_t> MergeOriginCounts;
   std::vector<MergeJournalEntry> CommittedMergeEvents;
   std::vector<std::vector<MergeJournalEntry>> MergeJournalTransactions;
   void enableMergeJournal() { MergeJournalEnabled = true; }
