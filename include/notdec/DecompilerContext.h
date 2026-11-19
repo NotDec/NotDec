@@ -21,6 +21,7 @@ struct Options {
   std::string emitPostConstraintState;
   std::string loadPostConstraintState;
   std::string emitMergeList;
+  std::string semanticConfigPath;
   bool useMergeList = false;
   bool lateMergeList = false;
   std::string mergeListPath;

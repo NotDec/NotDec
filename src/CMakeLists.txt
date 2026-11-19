@@ -173,6 +173,7 @@ add_executable(notdec
 	cli/Options.cpp
 	cli/OptionsValidation.cpp
 	cli/OutputWriter.cpp
+	cli/SemanticConfig.cpp
 )
 
 # target_compile_features(bin2pat PUBLIC cxx_std_17)

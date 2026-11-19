@@ -19,6 +19,7 @@
 #include "cli/InputLoader.h"
 #include "cli/Options.h"
 #include "cli/OptionsValidation.h"
+#include "cli/SemanticConfig.h"
 #include "cli/OutputWriter.h"
 
 using namespace llvm;
@@ -65,6 +66,17 @@ int main(int argc, char *argv[]) {
   if (int RC = notdec::cli::parseCommandLine(argc, argv, Driver)) {
     return RC;
   }
+  if (!Driver.Opts.semanticConfigPath.empty()) {
+    notdec::cli::SemanticConfig Config;
+    std::string ConfigError;
+    if (!notdec::cli::loadSemanticConfig(Driver.Opts.semanticConfigPath, Config,
+                                         ConfigError) ||
+        !notdec::cli::applySemanticConfig(Config, Driver.Opts, ConfigError)) {
+      llvm::errs() << "Error: " << ConfigError << "\n";
+      return 1;
+    }
+  }
+
   if (auto Error = notdec::cli::validateOptions(Driver)) {
     llvm::errs() << "Error: " << *Error << "\n";
     return 1;

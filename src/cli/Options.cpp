@@ -152,6 +152,13 @@ static cl::opt<std::string> loadPostConstraintState(
     cl::init(""), cl::value_desc("directory"), cl::Optional,
     cl::cat(NotdecCat));
 
+static cl::opt<std::string> interactiveConfig(
+    "interactive-config",
+    cl::desc("Root JSON semantic-input document (version 1). Relative paths "
+             "are resolved against the document."),
+    cl::init(""), cl::value_desc("semantic-config.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
 static cl::opt<std::string> emitMergeList(
     "emit-merge-list",
     cl::desc("Export the heuristic variable-merge classes selected by the "
@@ -198,6 +205,7 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.emitPostConstraintState = emitPostConstraintState;
   Out.Opts.loadPostConstraintState = loadPostConstraintState;
   Out.Opts.emitMergeList = emitMergeList;
+  Out.Opts.semanticConfigPath = interactiveConfig;
   Out.Opts.mergeListPath = mergeListPath;
   if (mergeMode == "list") {
     Out.Opts.useMergeList = true;
