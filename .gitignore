@@ -51,3 +51,4 @@ binarysub-private/
 # the pattern slash-free: a symlink is a file, so "name/" would not match it.
 llvm-22.1.0.nothreads.obj
 llvm-build-nothreads/
+Prompt.md
