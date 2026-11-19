@@ -395,3 +395,93 @@
   都冻结成静态组。
 - 目前能确认的是：列表只覆盖 91/144 个 merge，且递归/reverse 事件与中间图绑定；
   具体是哪 5 个净合并缺失，仍需按事件和最终类做逐项归因，不能再用示意性例子代替。
+
+## 单一合并时机与实例化值引用（2026-11-19）
+
+### 用户原始 prompt
+
+> 对，就按推荐的方式来吧。第三节这个也可以按照推荐的做一下。
+> 既然验证了这个性质之后，感觉没必要做这么多合并时机的选项，一些奇怪的不标准的时机的支持可以去掉？只留一个最合适的合并时机？怎么样最好？按照推荐的方式来吧。
+> Terms里面有很多这种有英文标准名字的都去掉，直接用英文名。比如HType。
+
+### 结论与设计调整
+
+- 先前的 A/B 已确认：同一份合并列表在同一个合并实现下，值的直接合并可以提前；
+  之前 `ValueTypes` 的差异主要是变量命名和共享，不是 Type graph 结构差异。
+- 因此删除 `--merge-apply=late` 及 hybrid 时机，只保留一个 **Canonical merge point**：
+  - Value variable 在 Visitor pass 和函数类型约束之前合并（Early merge）；
+  - Summary copy 在 `instantiate_type_graph` 返回后、调用约束使用之前立即合并。
+- 合并列表改为 version 2：每个 member 是 `ValueSelector` 加可选 `callsites` 栈，
+  不再有 `pseudo_members` / `PseudoValue` / 结构路径来源键。
+- Summary copy 的 provenance 由 binarysub 实例化 observer 提供：源节点属于被调
+  generator，副本由调用方 generator 用 `(原值 selector, callsite stack)` 登记。
+  Callsite 栈从外到内追加，支持嵌套实例化；字符串在写入 JSON 前转义非 ASCII 字节。
+- 术语表改为英文标准名优先（HType、ValueTypes、VarOrigins、ValueSelector 等），
+  并固定 `Callsite stack` 和 `Instantiated value reference`。
+
+### 实现
+
+- binarysub 子模块：
+  - `bf02165`：`binarysub-core.h` 增加 `InstantiationObserver` 和带 observer 的
+    `instantiate_type_graph` 重载（650-660 行）；`binarysub-core.cpp` 在
+    `TypeGraphInstantiator` 中记录 variable copies（2509、2607-2620 行），
+    顶层在实例化完成后回调（3792 行）。
+  - `f3f31ef`：只有 observer 非空时才收集 variable copies，避免 auto 默认路径
+    额外分配。
+- 顶层 `7b41aadd`：
+  - `MergeList.h` 新增 `MergeListMember`（27 行）和 `ResolvedMergeGroup::Id`；
+    `MergeList.cpp` 版本升到 2（19 行），读写可选 `callsites`，删除所有
+    pseudo kind/`pseudo_members` 逻辑，并在写 JSON 前检查 UTF-8。
+  - `ConstraintsGenerator.h/.cpp` 新增进程级 `InstantiationProvenance`、
+    `getValueMembers`、`registerInstantiatedValue`（2996 行）、
+    `findMergeAnchor`（3035 行）、`setMergeGroups`（3111 行）、
+    `mergeListPair`、`applyPreMergeGroups`（3165 行）、
+    `applyPendingInstantiatedMerge`（3245 行）和
+    `validateInstantiatedMerges`（3290 行）；删除 `applyLateMergeGroups`、
+    `registerPseudoValue`、`findPseudoAnchor`、`findPseudoNode`。
+  - `MLsubRecovery.h/.cpp`：删除 `LateMergeList` / `bindSummaryPseudoValues`；
+    `loadMergeList`（1521 行）把无 callsites 的 member 放进 `Real`，有 callsites
+    的放进 `Instantiated`；实例化处安装 observer（1846 行），callsite 用
+    `escapeNonAsciiForJson`（84 行）转义；`bottomUpPhase` 末尾调用
+    `validateInstantiatedMerges`（2127 行）并报告
+    `list mode instantiated-merged`（2121 行）。
+  - `Options` / `PassManager` / `DecompilerContext` 删除 `--merge-apply` 和
+    `lateMergeList` 全部管道。
+- `Terms.md`：`cdc6b97c`，按英文标准名重写，去掉重复中文别名。
+
+### 验证
+
+- 构建：`cmake --build build --target all -j 8` 通过。
+- 单测：`./build/bin/TypeBuilderTest` 9/9 通过；
+  `./build/bin/ConstraintsGeneratorTest` 26/26 通过。
+- `ctest --test-dir build -R 'notdec.type_recovery.(llvm_ir|realworld).tr_level_2'`
+  2/2 通过。
+- `fortune.o3.wasm.ll --emit-merge-list`：11 组、91 个 event、0 skipped、
+  102 个 member（其中 9 个带 callsites）；示例：
+  `free::arg0 callsites=[add_file::%bb.blk_exit119.i0]`。
+- 同一列表 list 模式：`pre-merged 82`、`instantiated-merged 9`，共 91 对；
+  `ValueTypes` 57 个 `ut#`（auto 52），符合关闭启发式合并的预期。
+- 只含 instantiated member 的组：`pre-merged 0`、`instantiated-merged 2`。
+- 打乱组/成员顺序：`ValueTypes.txt`、`ValueHTypes.txt`、`VarOrigins.txt`
+  与未打乱运行逐字节一致。
+- 把某个 callsite 改成不存在的值：以
+  `Error: 1 instantiated merge-list member(s) were never created` 报出
+  `free::arg0 ... group=g1` 并 abort。
+- version 1 列表：报
+  `uses format 1, which has no stable instantiated-copy naming; regenerate it`
+  并 abort；`--merge-apply=late` 现在是未知参数。
+- 小样例 auto/list A/B：`02_ConstantAddr1`、`08_Memory1`、`10_BottomUp1`、
+  `14_Equality1`、`20_PointerAnalysisFieldCycle` 四份输出逐字节一致；
+  `16_Poly1` 仅变量名和代表 origin 不同。
+- 默认 auto 在 `02_ConstantAddr1`、`08_Memory1`、`10_BottomUp1` 上与
+  `/tmp/notdec-baseline` 四份输出逐字节一致。
+- 根配置 `mode=list` + `merges` 在 `10_BottomUp1` 上正常加载新列表。
+- 非 UTF-8 callsite：auto 导出不再触发
+  `llvm::json::Value` 的 invalid UTF-8 assertion；同一条字符串在 list 模式
+  可逐字节复现。
+
+### 计划调整
+
+- 旧的 `pseudo_members`、`--merge-apply=late`、`bindSummaryPseudoValues`
+  记录保留为历史；本节的实现取代它们。
+- 旧版本合并列表不再兼容，需要从 auto 重新导出。
