@@ -2795,66 +2795,23 @@ void ConstraintsGenerator::recordMergeJournalEvent(
       Event.origin == binarysub::MergeOrigin::ReverseEdgeRule) {
     return;
   }
-  // onVariableMerged() runs after `fromVar->mergedInto` is set, so resolving
-  // Event.from here would already return Event.into.  V2N has not moved the
-  // keys yet (that happens after merge_variable_into returns), so read the
-  // exact class keys instead.
   const SimpleType &From = Event.from;
   const SimpleType &Into = Event.into;
   if (!From || !Into || From.get() == Into.get()) {
     return;
   }
 
-  // V2N keys are moved only after a policy merge commits.  Inside a
-  // transactional plan (call-slot) several merges happen before that, so a
-  // value-backed member can still be keyed under a node that merged into
-  // `Root` earlier.  Follow the mergedInto chain and stop at `Other`, which is
-  // the side that `Root` was just merged into.
-  auto BelongsTo = [&](const SimpleType &Key, const SimpleType &Root,
-                       const SimpleType &Other) {
-    auto Current = Key;
-    while (Current) {
-      if (Current.get() == Root.get()) {
-        return true;
-      }
-      if (Current.get() == Other.get()) {
-        return false;
-      }
-      auto *Var = Current->getAsVariableState();
-      if (Var == nullptr || !Var->mergedInto) {
-        return false;
-      }
-      Current = Var->mergedInto;
-    }
-    return false;
-  };
-
-  auto ChooseAnchor = [&](const SimpleType &Root, const SimpleType &Other)
-      -> std::optional<ExtValuePtr> {
-    std::optional<ExtValuePtr> Anchor;
-    std::optional<ValueSelector> Best;
-    for (const auto &Entry : V2N.rev()) {
-      if (!BelongsTo(Entry.first, Root, Other)) {
-        continue;
-      }
-      for (const ExtValuePtr &Value : Entry.second) {
-        ValueSelector Selector;
-        std::string Error;
-        if (!tryMakeValueSelector(Value, Selector, Error)) {
-          continue;
-        }
-        if (!Best || Selector < *Best) {
-          Best = Selector;
-          Anchor = Value;
-        }
-      }
-    }
-    return Anchor;
-  };
-
-  auto FromAnchor = ChooseAnchor(From, Into);
-  auto IntoAnchor = ChooseAnchor(Into, From);
-  if (!FromAnchor || !IntoAnchor) {
+  auto FromReal = findRealAnchor(From, Into);
+  auto IntoReal = findRealAnchor(Into, From);
+  std::optional<PseudoValue> FromPseudo;
+  std::optional<PseudoValue> IntoPseudo;
+  if (!FromReal) {
+    FromPseudo = findPseudoAnchor(From, Into);
+  }
+  if (!IntoReal) {
+    IntoPseudo = findPseudoAnchor(Into, From);
+  }
+  if ((!FromReal && !FromPseudo) || (!IntoReal && !IntoPseudo)) {
     ++MergeJournalSyntheticSkipped;
     if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
       auto Describe = [](const SimpleType &Ty) {
@@ -2879,7 +2836,8 @@ void ConstraintsGenerator::recordMergeJournalEvent(
   auto &Target = MergeJournalTransactions.empty()
                      ? CommittedMergeEvents
                      : MergeJournalTransactions.back();
-  Target.push_back({From, Into, std::move(FromAnchor), std::move(IntoAnchor),
+  Target.push_back({From, Into, std::move(FromReal), std::move(IntoReal),
+                    std::move(FromPseudo), std::move(IntoPseudo),
                     Event.origin});
 }
 
@@ -2889,53 +2847,70 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     return List;
   }
 
-  // Build the equality relation from the merge events themselves, not from
-  // the final V2N classes: a final class can contain members that only joined
-  // through a reverse-edge, and freezing those would change the replay.
-  std::map<ValueSelector, ValueSelector> Parent;
-  std::function<ValueSelector(const ValueSelector &)> Find =
-      [&](const ValueSelector &Selector) -> ValueSelector {
-    auto Found = Parent.find(Selector);
-    if (Found == Parent.end() || Found->second == Selector) {
-      return Selector;
+  // The union-find key is a prefixed stable string so a group can contain
+  // both real values and synthetic provenance keys.
+  std::map<std::string, std::string> Parent;
+  std::map<std::string, ValueSelector> RealByKey;
+  std::map<std::string, PseudoValue> PseudoByKey;
+  std::function<std::string(const std::string &)> Find =
+      [&](const std::string &Key) -> std::string {
+    auto Found = Parent.find(Key);
+    if (Found == Parent.end() || Found->second == Key) {
+      return Key;
     }
     auto Root = Find(Found->second);
     Found->second = Root;
     return Root;
   };
-  auto Unite = [&](const ValueSelector &Left, const ValueSelector &Right) {
+  auto Unite = [&](const std::string &Left, const std::string &Right) {
     auto LeftRoot = Find(Left);
     auto RightRoot = Find(Right);
-    if (LeftRoot == RightRoot) {
-      return;
+    if (LeftRoot != RightRoot) {
+      Parent[RightRoot] = LeftRoot;
     }
-    // The representative of this local union-find is only used to group
-    // members for the file; the replay picks the smallest variable id.
-    Parent[RightRoot] = LeftRoot;
+  };
+  auto EnsureReal = [&](const ExtValuePtr &Value) -> std::optional<std::string> {
+    ValueSelector Selector;
+    std::string Error;
+    if (!tryMakeValueSelector(Value, Selector, Error)) {
+      return std::nullopt;
+    }
+    std::string Key = "r:" + std::to_string(static_cast<int>(Selector.kind)) +
+                      ":" + Selector.stable;
+    Parent.emplace(Key, Key);
+    RealByKey.emplace(Key, Selector);
+    return Key;
+  };
+  auto EnsurePseudo = [&](const PseudoValue &Value) -> std::string {
+    std::string Key = "p:" + std::to_string(static_cast<int>(Value.kind)) +
+                      ":" + Value.stable;
+    Parent.emplace(Key, Key);
+    PseudoByKey.emplace(Key, Value);
+    return Key;
   };
 
-  std::set<ValueSelector> AllSelectors;
   for (const MergeJournalEntry &Event : CommittedMergeEvents) {
-    if (!Event.FromAnchor || !Event.IntoAnchor) {
+    std::optional<std::string> FromKey;
+    std::optional<std::string> IntoKey;
+    if (Event.FromAnchor) {
+      FromKey = EnsureReal(*Event.FromAnchor);
+    } else if (Event.FromPseudo) {
+      FromKey = EnsurePseudo(*Event.FromPseudo);
+    }
+    if (Event.IntoAnchor) {
+      IntoKey = EnsureReal(*Event.IntoAnchor);
+    } else if (Event.IntoPseudo) {
+      IntoKey = EnsurePseudo(*Event.IntoPseudo);
+    }
+    if (!FromKey || !IntoKey) {
       continue;
     }
-    ValueSelector FromSelector;
-    ValueSelector IntoSelector;
-    std::string Error;
-    if (!tryMakeValueSelector(*Event.FromAnchor, FromSelector, Error) ||
-        !tryMakeValueSelector(*Event.IntoAnchor, IntoSelector, Error)) {
-      continue;
-    }
-    AllSelectors.insert(FromSelector);
-    AllSelectors.insert(IntoSelector);
-    Parent.emplace(FromSelector, FromSelector);
-    Parent.emplace(IntoSelector, IntoSelector);
-    Unite(FromSelector, IntoSelector);
+    Unite(*FromKey, *IntoKey);
   }
 
-  std::map<ValueSelector, std::vector<ValueSelector>> Components;
-  for (const ValueSelector &Selector : AllSelectors) {
-    Components[Find(Selector)].push_back(Selector);
+  std::map<std::string, std::vector<std::string>> Components;
+  for (const auto &[Key, _] : Parent) {
+    Components[Find(Key)].push_back(Key);
   }
   for (auto &[Root, Members] : Components) {
     (void)Root;
@@ -2944,21 +2919,179 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     }
     std::sort(Members.begin(), Members.end());
     MergeListGroup Group;
-    Group.members = std::move(Members);
+    for (const std::string &Key : Members) {
+      if (auto Found = RealByKey.find(Key); Found != RealByKey.end()) {
+        Group.members.push_back(Found->second);
+      } else if (auto Pseudo = PseudoByKey.find(Key);
+                 Pseudo != PseudoByKey.end()) {
+        Group.pseudoMembers.push_back(Pseudo->second);
+      }
+    }
+    if (Group.members.size() + Group.pseudoMembers.size() < 2) {
+      continue;
+    }
     List.groups.push_back(std::move(Group));
   }
 
   std::sort(List.groups.begin(), List.groups.end(),
             [](const MergeListGroup &Left, const MergeListGroup &Right) {
-              if (Left.members.empty() || Right.members.empty()) {
-                return Left.members.size() < Right.members.size();
-              }
-              return Left.members.front() < Right.members.front();
+              const std::string LeftKey =
+                  Left.members.empty()
+                      ? (Left.pseudoMembers.empty()
+                             ? std::string()
+                             : Left.pseudoMembers.front().stable)
+                      : Left.members.front().stable;
+              const std::string RightKey =
+                  Right.members.empty()
+                      ? (Right.pseudoMembers.empty()
+                             ? std::string()
+                             : Right.pseudoMembers.front().stable)
+                      : Right.members.front().stable;
+              return LeftKey < RightKey;
             });
   for (std::size_t Index = 0; Index < List.groups.size(); ++Index) {
     List.groups[Index].id = "g" + std::to_string(Index);
   }
   return List;
+}
+
+void ConstraintsGenerator::registerNodeValue(const SimpleType &Node,
+                                             const ExtValuePtr &Value) {
+  auto Root = binarysub::resolve_variable(Node);
+  if (!Root || !Root->isVariableState()) {
+    return;
+  }
+  auto &Values = NodeValues[Root.get()];
+  if (std::find(Values.begin(), Values.end(), Value) == Values.end()) {
+    Values.push_back(Value);
+  }
+}
+
+void ConstraintsGenerator::registerPseudoValue(const SimpleType &Node,
+                                               const PseudoValue &Value) {
+  auto Root = binarysub::resolve_variable(Node);
+  if (!Root || !Root->isVariableState()) {
+    return;
+  }
+  auto &Values = NodePseudoValues[Root.get()];
+  if (std::find(Values.begin(), Values.end(), Value) == Values.end()) {
+    auto Owner = PseudoOwners.emplace(Value, Root.get());
+    if (!Owner.second && Owner.first->second != Root.get()) {
+      ++PseudoKeyCollisions;
+      if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
+        llvm::errs() << "[pseudo-key:collision] " << Value.stable << "\n";
+      }
+    }
+    Values.push_back(Value);
+  }
+}
+
+std::optional<ExtValuePtr>
+ConstraintsGenerator::findRealAnchor(const SimpleType &Root,
+                                     const SimpleType &Other) const {
+  auto BelongsTo = [&](const SimpleType &Key) {
+    auto Current = Key;
+    while (Current) {
+      if (Current.get() == Root.get()) {
+        return true;
+      }
+      if (Current.get() == Other.get()) {
+        return false;
+      }
+      auto *Var = Current->getAsVariableState();
+      if (Var == nullptr || !Var->mergedInto) {
+        return false;
+      }
+      Current = Var->mergedInto;
+    }
+    return false;
+  };
+  std::optional<ExtValuePtr> Anchor;
+  std::optional<ValueSelector> Best;
+  for (const auto &Entry : NodeValues) {
+    auto KeyNode =
+        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first));
+    if (!BelongsTo(KeyNode)) {
+      continue;
+    }
+    for (const ExtValuePtr &Value : Entry.second) {
+      // NodeValues is an append-only creation index.  A value can be remapped
+      // to another node (casts, constant aliases) without a merge, so consult
+      // the authoritative V2N mapping when the value has one.  Otherwise a
+      // stale creation entry can contribute a value from an unrelated class,
+      // and the exported group over-merges.
+      auto Mapped = V2N.find(Value);
+      if (Mapped != V2N.end()) {
+        // Use the raw V2N target: onVariableMerged() already set
+        // fromVar->mergedInto, so resolving first would collapse both sides to
+        // the destination and reject every `from` anchor.
+        if (!BelongsTo(Mapped->second)) {
+          continue;
+        }
+      }
+      ValueSelector Selector;
+      std::string Error;
+      if (!tryMakeValueSelector(Value, Selector, Error)) {
+        continue;
+      }
+      if (!Best || Selector < *Best) {
+        Best = Selector;
+        Anchor = Value;
+      }
+    }
+  }
+  return Anchor;
+}
+
+std::optional<PseudoValue>
+ConstraintsGenerator::findPseudoAnchor(const SimpleType &Root,
+                                       const SimpleType &Other) const {
+  auto BelongsTo = [&](const SimpleType &Key) {
+    auto Current = Key;
+    while (Current) {
+      if (Current.get() == Root.get()) {
+        return true;
+      }
+      if (Current.get() == Other.get()) {
+        return false;
+      }
+      auto *Var = Current->getAsVariableState();
+      if (Var == nullptr || !Var->mergedInto) {
+        return false;
+      }
+      Current = Var->mergedInto;
+    }
+    return false;
+  };
+  std::optional<PseudoValue> Anchor;
+  for (const auto &Entry : NodePseudoValues) {
+    auto KeyNode =
+        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first));
+    if (!BelongsTo(KeyNode)) {
+      continue;
+    }
+    for (const PseudoValue &Value : Entry.second) {
+      if (!Anchor || Value < *Anchor) {
+        Anchor = Value;
+      }
+    }
+  }
+  return Anchor;
+}
+
+SimpleType ConstraintsGenerator::findPseudoNode(const PseudoValue &Value) const {
+  for (const auto &Entry : NodePseudoValues) {
+    if (std::find(Entry.second.begin(), Entry.second.end(), Value) ==
+        Entry.second.end()) {
+      continue;
+    }
+    auto Root = binarysub::resolve_variable(
+        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first)));
+    if (Root) {
+      return Root;
+    }
+  }
+  return nullptr;
 }
 
 void ConstraintsGenerator::applyPreMergeGroups() {
@@ -2968,8 +3101,12 @@ void ConstraintsGenerator::applyPreMergeGroups() {
   MaterializingMergeTargets = true;
   std::size_t MergedPairs = 0;
   for (const auto &Group : MergeGroups) {
+    if (!Group.Pseudo.empty()) {
+      // Synthetic members do not exist before summary instantiation.
+      continue;
+    }
     std::vector<SimpleType> Roots;
-    for (const ExtValuePtr &Value : Group) {
+    for (const ExtValuePtr &Value : Group.Real) {
       if (std::get_if<ConstantAddr>(&Value) != nullptr ||
           std::get_if<StackObject>(&Value) != nullptr ||
           std::get_if<HeapObject>(&Value) != nullptr) {
@@ -2987,6 +3124,18 @@ void ConstraintsGenerator::applyPreMergeGroups() {
       if (!Node || !Node->isVariableState()) {
         llvm::errs() << "Error: merge-list target is not a type variable\n";
         std::abort();
+      }
+      auto Root = binarysub::resolve_variable(Node);
+      if (std::find(Roots.begin(), Roots.end(), Root) == Roots.end()) {
+        Roots.push_back(Root);
+      }
+    }
+    for (const PseudoValue &Value : Group.Pseudo) {
+      auto Node = findPseudoNode(Value);
+      if (!Node) {
+        llvm::errs() << "Warning: late merge cannot resolve pseudo value "
+                     << Value.stable << "\n";
+        continue;
       }
       auto Root = binarysub::resolve_variable(Node);
       if (std::find(Roots.begin(), Roots.end(), Root) == Roots.end()) {
@@ -3042,15 +3191,18 @@ void ConstraintsGenerator::applyPreMergeGroups() {
                << " variable pair(s)\n";
 }
 
-void ConstraintsGenerator::applyLateMergeGroups() {
+void ConstraintsGenerator::applyLateMergeGroups(bool OnlySynthetic) {
   if (!ListMode || MergeGroups.empty()) {
     return;
   }
   std::size_t MergedPairs = 0;
   std::size_t FailedPairs = 0;
   for (const auto &Group : MergeGroups) {
+    if (OnlySynthetic && Group.Pseudo.empty()) {
+      continue;
+    }
     std::vector<SimpleType> Roots;
-    for (const ExtValuePtr &Value : Group) {
+    for (const ExtValuePtr &Value : Group.Real) {
       auto Node = getOrInsertNode(Value);
       if (!Node || !Node->isVariableState()) {
         llvm::errs() << "Warning: late merge target is not a type variable\n";
@@ -3209,6 +3361,7 @@ SimpleType ConstraintsGenerator::createNode(ExtValuePtr Val) {
     attachExternalValueHandle(N, Val);
     OriginalVariableSources[VS->id].insert(Val);
   }
+  registerNodeValue(N, Val);
   if (MergeEval) {
     MergeEval->observeValueNode(Val, N);
   }

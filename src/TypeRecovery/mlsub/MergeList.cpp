@@ -31,6 +31,46 @@ llvm::StringRef selectorKindName(ValueSelectorKind kind) {
   return "llvm_value";
 }
 
+llvm::StringRef pseudoKindName(PseudoValueKind kind) {
+  switch (kind) {
+  case PseudoValueKind::SummaryCopy:
+    return "summary_copy";
+  case PseudoValueKind::AggregateReturn:
+    return "aggregate_return";
+  case PseudoValueKind::StorageField:
+    return "storage_field";
+  case PseudoValueKind::Override:
+    return "override";
+  case PseudoValueKind::Root:
+    return "root";
+  case PseudoValueKind::Unknown:
+    return "unknown";
+  }
+  return "unknown";
+}
+
+std::optional<PseudoValueKind> parsePseudoKind(llvm::StringRef name) {
+  if (name == "summary_copy") {
+    return PseudoValueKind::SummaryCopy;
+  }
+  if (name == "aggregate_return") {
+    return PseudoValueKind::AggregateReturn;
+  }
+  if (name == "storage_field") {
+    return PseudoValueKind::StorageField;
+  }
+  if (name == "override") {
+    return PseudoValueKind::Override;
+  }
+  if (name == "root") {
+    return PseudoValueKind::Root;
+  }
+  if (name == "unknown") {
+    return PseudoValueKind::Unknown;
+  }
+  return std::nullopt;
+}
+
 std::optional<ValueSelectorKind> parseSelectorKind(llvm::StringRef name) {
   if (name == "llvm_value") {
     return ValueSelectorKind::LLVMValue;
@@ -77,6 +117,17 @@ bool writeMergeList(llvm::StringRef path, const MergeList &list,
       members.push_back(std::move(memberObject));
     }
     groupObject["members"] = std::move(members);
+    llvm::json::Array pseudoMembers;
+    pseudoMembers.reserve(group.pseudoMembers.size());
+    for (const PseudoValue &member : group.pseudoMembers) {
+      llvm::json::Object memberObject;
+      memberObject["kind"] = pseudoKindName(member.kind).str();
+      memberObject["stable"] = member.stable;
+      pseudoMembers.push_back(std::move(memberObject));
+    }
+    if (!pseudoMembers.empty()) {
+      groupObject["pseudo_members"] = std::move(pseudoMembers);
+    }
     groups.push_back(std::move(groupObject));
   }
 
@@ -180,7 +231,35 @@ bool readMergeList(llvm::StringRef path, MergeList &list, std::string &Error) {
       selector.type = type->str();
       group.members.push_back(std::move(selector));
     }
-    if (group.members.size() < 2) {
+    if (auto *pseudoMembers = groupObject->getArray("pseudo_members")) {
+      for (std::size_t memberIndex = 0; memberIndex < pseudoMembers->size();
+           ++memberIndex) {
+        const auto &memberValue = (*pseudoMembers)[memberIndex];
+        auto *memberObject = memberValue.getAsObject();
+        if (memberObject == nullptr) {
+          Error = "merge list pseudo member " + std::to_string(memberIndex) +
+                  " in group " + std::to_string(groupIndex) +
+                  " must be an object";
+          return false;
+        }
+        auto kindName = memberObject->getString("kind");
+        auto stable = memberObject->getString("stable");
+        if (!kindName || !stable) {
+          Error = "merge list pseudo member " + std::to_string(memberIndex) +
+                  " in group " + std::to_string(groupIndex) +
+                  " needs string fields kind/stable";
+          return false;
+        }
+        auto kind = parsePseudoKind(*kindName);
+        if (!kind) {
+          Error = "unknown merge list pseudo kind '" + kindName->str() +
+                  "' in group " + std::to_string(groupIndex);
+          return false;
+        }
+        group.pseudoMembers.push_back({*kind, stable->str()});
+      }
+    }
+    if (group.members.size() + group.pseudoMembers.size() < 2) {
       Error = "merge list group " + std::to_string(groupIndex) +
               " needs at least two members";
       return false;

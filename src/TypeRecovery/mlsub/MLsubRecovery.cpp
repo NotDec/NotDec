@@ -78,6 +78,7 @@ namespace notdec::mlsub {
 void MLsubRecovery::runImpl() {
   auto &M = const_cast<llvm::Module &>(Mod);
   LoadedPostConstraintState = false;
+  NeedPseudoKeys = !EmitMergeListPath.empty() || UseMergeList;
   if (!MergeEvalDir.empty()) {
     MergeEval = std::make_shared<MergePolicyEval>(M, MergeEvalDir, PointerSize);
   } else {
@@ -1523,23 +1524,107 @@ void MLsubRecovery::loadMergeList() {
   MergeGroupsByUnit.clear();
   std::size_t Offset = 0;
   for (const MergeListGroup &Group : List.groups) {
-    std::vector<ExtValuePtr> Members;
-    Members.reserve(Group.members.size());
+    ResolvedMergeGroup ResolvedGroup;
+    ResolvedGroup.Real.reserve(Group.members.size());
     for (std::size_t I = 0; I < Group.members.size(); ++I) {
-      Members.push_back(Resolved[Offset + I]);
+      ResolvedGroup.Real.push_back(Resolved[Offset + I]);
     }
     Offset += Group.members.size();
+    ResolvedGroup.Pseudo = Group.pseudoMembers;
     if (KnownUnits.count(Group.unit) == 0) {
       llvm::errs() << "Error: merge-list group '" << Group.id
                    << "' names unknown unit '" << Group.unit << "'\n";
       std::abort();
     }
-    MergeGroupsByUnit[Group.unit].push_back(std::move(Members));
+    MergeGroupsByUnit[Group.unit].push_back(std::move(ResolvedGroup));
   }
 
   llvm::errs() << "Info: loaded merge list " << MergeListPath << " ("
                << List.groups.size() << " group(s), "
                << MergeGroupsByUnit.size() << " unit(s))\n";
+}
+
+void MLsubRecovery::bindSummaryPseudoValues(
+    const SimpleType &Source, const SimpleType &Target,
+    const std::string &Context, ConstraintsGenerator &Generator) {
+  if (!Source || !Target || Source.get() == Target.get()) {
+    return;
+  }
+  std::set<std::pair<const binarysub::TypeNode *,
+                     const binarysub::TypeNode *>>
+      Seen;
+  std::function<void(const SimpleType &, const SimpleType &,
+                     const std::string &)>
+      Visit = [&](const SimpleType &S, const SimpleType &T,
+                  const std::string &Path) {
+        if (!S || !T || S.get() == T.get()) {
+          return;
+        }
+        if (!Seen.insert({S.get(), T.get()}).second) {
+          return;
+        }
+        if (auto *SVar = S->getAsVariableState()) {
+          auto *TVar = T->getAsVariableState();
+          if (TVar == nullptr) {
+            return;
+          }
+          Generator.registerPseudoValue(
+              T, PseudoValue{PseudoValueKind::SummaryCopy,
+                             Context + "/" + Path});
+          const std::size_t LowerCount =
+              std::min(SVar->lowerBounds.size(), TVar->lowerBounds.size());
+          for (std::size_t I = 0; I < LowerCount; ++I) {
+            Visit(SVar->lowerBounds[I], TVar->lowerBounds[I],
+                  Path + "/L" + std::to_string(I));
+          }
+          const std::size_t UpperCount =
+              std::min(SVar->upperBounds.size(), TVar->upperBounds.size());
+          for (std::size_t I = 0; I < UpperCount; ++I) {
+            Visit(SVar->upperBounds[I], TVar->upperBounds[I],
+                  Path + "/U" + std::to_string(I));
+          }
+          return;
+        }
+        if (auto *SFunc = S->getAsTFunction()) {
+          auto *TFunc = T->getAsTFunction();
+          if (TFunc == nullptr) {
+            return;
+          }
+          const std::size_t ArgCount =
+              std::min(SFunc->args.size(), TFunc->args.size());
+          for (std::size_t I = 0; I < ArgCount; ++I) {
+            Visit(SFunc->args[I], TFunc->args[I],
+                  Path + "/arg" + std::to_string(I));
+          }
+          Visit(SFunc->result, TFunc->result, Path + "/ret");
+          return;
+        }
+        if (auto *SObj = S->getAsTMemObject()) {
+          auto *TObj = T->getAsTMemObject();
+          if (TObj == nullptr) {
+            return;
+          }
+          std::map<std::string, SimpleType> TargetFields;
+          for (const auto &[Name, Field] : TObj->fields) {
+            TargetFields.emplace(Name, Field);
+          }
+          for (const auto &[Name, Field] : SObj->fields) {
+            auto It = TargetFields.find(Name);
+            if (It != TargetFields.end()) {
+              Visit(Field, It->second, Path + "/f:" + Name);
+            }
+          }
+          if (SObj->directLoad && TObj->directLoad) {
+            Visit(SObj->directLoad->to, TObj->directLoad->to,
+                  Path + "/load");
+          }
+          if (SObj->directStore && TObj->directStore) {
+            Visit(SObj->directStore->to, TObj->directStore->to,
+                  Path + "/store");
+          }
+        }
+      };
+  Visit(Source, Target, "root");
 }
 
 void MLsubRecovery::bottomUpPhase() {
@@ -1812,6 +1897,14 @@ void MLsubRecovery::bottomUpPhase() {
           }
           InsFunc = binarysub::instantiate_type_graph(
               TargetFTy, TargetLevel, static_cast<int>(Data.level));
+          if (NeedPseudoKeys) {
+            const std::string Context =
+                "summary:" +
+                toStableString(getExtValuePtr(Ent.first, nullptr, -1)) + "->" +
+                F->getName().str();
+            bindSummaryPseudoValues(TargetFTy, InsFunc, Context,
+                                    *Data.Generator);
+          }
         }
         // Partial parameter polymorphism.  The function is still instantiated
         // as a whole and the call constraint stays untouched; for the positions
@@ -2064,10 +2157,13 @@ void MLsubRecovery::bottomUpPhase() {
       llvm::errs() << "\n";
     }
   }
-  if (UseMergeList && LateMergeList) {
+  if (UseMergeList) {
     for (auto &Data : AG.AllSCCs) {
       if (Data.Generator && Data.Generator->ListMode) {
-        Data.Generator->applyLateMergeGroups();
+        // Pseudo groups cannot exist before summary instantiation.  In early
+        // mode only defer those; a late-mode run deliberately defers every
+        // group for the A/B comparison.
+        Data.Generator->applyLateMergeGroups(/*OnlySynthetic=*/!LateMergeList);
       }
     }
   }
@@ -3770,14 +3866,18 @@ SimpleType ConstraintsGenerator::convertSimpleTypeVal(Value *Val,
     if (std::getenv("NOTDEC_TRACE_VALUE_VARS") != nullptr) {
       llvm::errs() << "[value-var:arg] " << *arg << "\n";
     }
-    return binarysub::make_variable(lvl, getSize(arg));
+    auto Node = binarysub::make_variable(lvl, getSize(arg));
+    registerNodeValue(Node, getExtValuePtr(arg, User, OpInd));
+    return Node;
   }
 
   if (auto *I = dyn_cast<Instruction>(Val)) {
     if (std::getenv("NOTDEC_TRACE_VALUE_VARS") != nullptr) {
       llvm::errs() << "[value-var:inst] " << *I << "\n";
     }
-    return binarysub::make_variable(lvl, getSize(I));
+    auto Node = binarysub::make_variable(lvl, getSize(I));
+    registerNodeValue(Node, getExtValuePtr(I, User, OpInd));
+    return Node;
   }
   llvm::errs()
       << __FILE__ << ":" << __LINE__ << ": "

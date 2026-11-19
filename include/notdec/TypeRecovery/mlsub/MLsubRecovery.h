@@ -26,6 +26,7 @@
 #include <llvm/Support/raw_ostream.h>
 
 #include "TypeRecovery/mlsub/EVMStoreEvidence.h"
+#include "TypeRecovery/mlsub/MergeList.h"
 #include "TypeRecovery/mlsub/Types.h"
 #include "binarysub/binarysub-core.h"
 #include "notdec-backends/Core/HTypeResult.h"
@@ -104,8 +105,9 @@ class MLsubRecovery {
   std::string EmitMergeListPath;
   bool UseMergeList = false;
   bool LateMergeList = false;
+  bool NeedPseudoKeys = false;
   std::string MergeListPath;
-  std::map<std::string, std::vector<std::vector<ExtValuePtr>>>
+  std::map<std::string, std::vector<ResolvedMergeGroup>>
       MergeGroupsByUnit;
   int TypeRecoveryLevel = 0;
   bool ThrowOnDiagnosticStop = true;
@@ -273,6 +275,10 @@ public:
   // 形成单独分析的SCC群。（按需复制多态函数）
   void prepareSCC(llvm::CallGraph &CG);
   void loadMergeList();
+  void bindSummaryPseudoValues(const SimpleType &Source,
+                               const SimpleType &Target,
+                               const std::string &Context,
+                               ConstraintsGenerator &Generator);
   void bottomUpPhase();
   void recordPolyCallEvidence(llvm::Function &Target,
                               const binarysub::SimpleType &ActualFunc);

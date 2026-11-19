@@ -23,6 +23,7 @@
 #include <stdexcept>
 #include <string>
 #include <tuple>
+#include <unordered_map>
 #include <variant>
 #include <vector>
 
@@ -413,6 +414,8 @@ struct ConstraintsGenerator {
     // the replay.
     std::optional<ExtValuePtr> FromAnchor;
     std::optional<ExtValuePtr> IntoAnchor;
+    std::optional<PseudoValue> FromPseudo;
+    std::optional<PseudoValue> IntoPseudo;
     binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
   };
   bool MergeJournalEnabled = false;
@@ -429,20 +432,38 @@ struct ConstraintsGenerator {
   // reverse-edge are included with the class the heuristic actually saw.
   MergeList buildMergeList() const;
 
+  // Reverse index from a type node to the real/synthetic values that created
+  // it.  Runtime-only; pointer keys are fine here because the graph is
+  // single-process.  Merged-away nodes stay in the map and are resolved when
+  // queried, so the index does not need a transaction log.
+  std::unordered_map<const binarysub::TypeNode *, std::vector<ExtValuePtr>>
+      NodeValues;
+  std::unordered_map<const binarysub::TypeNode *, std::vector<PseudoValue>>
+      NodePseudoValues;
+  std::map<PseudoValue, const binarysub::TypeNode *> PseudoOwners;
+  std::size_t PseudoKeyCollisions = 0;
+  void registerNodeValue(const SimpleType &Node, const ExtValuePtr &Value);
+  void registerPseudoValue(const SimpleType &Node, const PseudoValue &Value);
+  std::optional<ExtValuePtr> findRealAnchor(const SimpleType &Root,
+                                            const SimpleType &Other) const;
+  std::optional<PseudoValue> findPseudoAnchor(const SimpleType &Root,
+                                              const SimpleType &Other) const;
+  SimpleType findPseudoNode(const PseudoValue &Value) const;
+
   // List mode: heuristic merge policies are off, reverse-edge stays on.  The
   // groups are applied after the function/argument/return nodes exist but
   // before any function-type or visitor constraint is added, so the union is
   // a pure merge over empty bound sets.
   bool ListMode = false;
   bool LateMergeList = false;
-  std::vector<std::vector<ExtValuePtr>> MergeGroups;
+  std::vector<ResolvedMergeGroup> MergeGroups;
   void setListMode(bool Value = true) { ListMode = Value; }
   void setLateMergeList(bool Value = true) { LateMergeList = Value; }
-  void setMergeGroups(std::vector<std::vector<ExtValuePtr>> Groups) {
+  void setMergeGroups(std::vector<ResolvedMergeGroup> Groups) {
     MergeGroups = std::move(Groups);
   }
   void applyPreMergeGroups();
-  void applyLateMergeGroups();
+  void applyLateMergeGroups(bool OnlySynthetic = false);
 
   // Node-only materialization: creating a merge target must not add the
   // ConstantAddr record bounds early.  The visitor adds them later through the
