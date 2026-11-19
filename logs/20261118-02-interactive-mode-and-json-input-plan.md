@@ -282,3 +282,30 @@
 - `10_BottomUp1` auto/list 四份输出逐字节一致；`16_Poly1` 仅变量名
   `'k`/`'j` 与代表 origin 不同，归一化后的 ValueTypes/ValueHTypes/ImportantHTypes
   一致。
+
+### B1：根 JSON 语义配置（`e7ef2651`）
+
+- 新增 `include/notdec/cli/SemanticConfig.h` 与 `src/cli/SemanticConfig.cpp`：
+  - 根字段：`version`、`mode`、`functions`、`extra_constraints`、
+    `summary_override`、`signature_override`、`pndiff`、`merges`；
+  - 只接受 version 1；未知顶层 key、缺失引用文件、`mode=list` 缺少
+    `merges` 都直接报错；
+  - 相对路径相对根文件目录解析，并检查文件存在。
+- 新增 CLI `--interactive-config=<path>`，在 `parseCommandLine` 与
+  `validateOptions` 之间加载/应用，保证 marking pass 和后续 loader 看到同一份输入。
+- `applySemanticConfig` 当前是第一版 hand-off：把六个 section 写入现有
+  `NOTDEC_POLY_FUNCS` / `NOTDEC_EXTRA_CONSTRAINTS` / `NOTDEC_SUMMARY_OVERRIDE` /
+  `NOTDEC_SIGNATURE_OVERRIDE` / `NOTDEC_PNDIFF_POLICY_OVERRIDE` 以及
+  `Options::useMergeList` / `mergeListPath`；配置优先，环境变量或命令行冲突时
+  warning。`functions` 同时打开 `NOTDEC_POLYMORPHIC_FUNCTIONS=1`。
+- 备注：这是 B1 的兼容层，还没有把 `loadPNDiffPolicyConfig` / summary /
+  signature loader 拆成“content + path”注入；后续 B2 再做。
+
+验证：
+
+- `10_BottomUp1.ll` 用根配置 `mode=list` + `merges` 运行，四份类型输出与
+  auto 逐字节一致。
+- `10_BottomUp1.ll` 的 `summary_override` 分别用 env 和根配置运行，四份类型输出
+  逐字节一致。
+- 错误路径均返回 1：未知 key、缺 version、`mode=list` 缺 `merges`、引用不存在的
+  `merges` 文件。
