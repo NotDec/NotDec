@@ -178,6 +178,8 @@ void PassEnv::prepareTypeRecoveryContext() {
   TR->setTypeRecoveryLevel(TypeRecoveryLevel);
   TR->setMergeStructPtrLoadStore(MergeStructPtrLoadStore);
   TR->setEmitMergeListPath(EmitMergeListPath);
+  TR->setSemanticInputFiles(SummaryOverride, SignatureOverride,
+                            ExtraConstraints);
   if (UseMergeList) {
     TR->setMergeListMode(MergeListPath);
     TR->setLateMergeList(LateMergeList);
@@ -210,6 +212,9 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   Pipeline.UseMergeList = Opts.useMergeList;
   Pipeline.LateMergeList = Opts.lateMergeList;
   Pipeline.MergeListPath = Opts.mergeListPath;
+  Pipeline.SummaryOverride = Opts.summaryOverride;
+  Pipeline.SignatureOverride = Opts.signatureOverride;
+  Pipeline.ExtraConstraints = Opts.extraConstraints;
   if (!PE.build_passes(Pipeline, Error)) {
     return false;
   }

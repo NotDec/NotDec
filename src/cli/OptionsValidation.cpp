@@ -43,8 +43,7 @@ std::optional<std::string> validateOptions(const DriverOptions &Opts) {
       !Opts.Opts.emitPostConstraintState.empty() ||
       !Opts.Opts.loadPostConstraintState.empty();
   const bool EmitsTRInputIR = !Opts.Opts.emitTRInputIR.empty();
-  const char *ExtraConstraintsFile = std::getenv("NOTDEC_EXTRA_CONSTRAINTS");
-  const bool HasExtraConstraints = ExtraConstraintsFile != nullptr;
+  const bool HasExtraConstraints = !Opts.Opts.extraConstraints.empty();
 
   if (!Opts.WorkDirOverride.empty() && !Opts.GenWorkDir) {
     return "--work-dir requires --gen-work-dir.";

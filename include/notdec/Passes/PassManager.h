@@ -43,6 +43,9 @@ struct PipelineOptions {
   bool UseMergeList = false;
   bool LateMergeList = false;
   std::string MergeListPath;
+  std::string SummaryOverride;
+  std::string SignatureOverride;
+  std::string ExtraConstraints;
 };
 
 struct PassEnv {
@@ -71,6 +74,9 @@ struct PassEnv {
   bool UseMergeList = false;
   bool LateMergeList = false;
   std::string MergeListPath;
+  std::string SummaryOverride;
+  std::string SignatureOverride;
+  std::string ExtraConstraints;
   int TypeRecoveryLevel = 0;
   bool MergeStructPtrLoadStore = false;
 

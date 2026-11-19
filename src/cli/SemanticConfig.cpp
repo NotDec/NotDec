@@ -136,13 +136,13 @@ bool applySemanticConfig(const SemanticConfig &Config, notdec::Options &Opts,
     SetEnv("NOTDEC_POLYMORPHIC_FUNCTIONS", "1");
   }
   if (!Config.ExtraConstraints.empty()) {
-    SetEnv("NOTDEC_EXTRA_CONSTRAINTS", Config.ExtraConstraints);
+    Opts.extraConstraints = Config.ExtraConstraints;
   }
   if (!Config.SummaryOverride.empty()) {
-    SetEnv("NOTDEC_SUMMARY_OVERRIDE", Config.SummaryOverride);
+    Opts.summaryOverride = Config.SummaryOverride;
   }
   if (!Config.SignatureOverride.empty()) {
-    SetEnv("NOTDEC_SIGNATURE_OVERRIDE", Config.SignatureOverride);
+    Opts.signatureOverride = Config.SignatureOverride;
   }
   if (!Config.PNDiff.empty()) {
     SetEnv("NOTDEC_PNDIFF_POLICY_OVERRIDE", Config.PNDiff);

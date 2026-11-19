@@ -185,8 +185,9 @@ void MLsubRecovery::runImpl() {
   // 0.5 print module for debugging
   emitTRInputArtifacts(M, "");
 
-  if (ExtraConstraintsFile != nullptr) {
-    validateExtraConstraintsFile(M, ExtraConstraintsFile, ModuleSHA256Hex);
+  if (!ExtraConstraintsFile.empty()) {
+    validateExtraConstraintsFile(M, ExtraConstraintsFile.c_str(),
+                                 ModuleSHA256Hex);
   }
 
   // Recognition and marking normally happen in PolymorphicMarkingPass, which
@@ -432,11 +433,11 @@ void MLsubRecovery::loadOverridesAndPrimitives(llvm::Module &M) {
       llvm::sys::fs::exists(kDefaultMLsubBuiltinSummaryOverridePath)) {
     loadSummaryFile(M, kDefaultMLsubBuiltinSummaryOverridePath.data(), false);
   }
-  if (SummaryFile != nullptr) {
-    loadSummaryFile(M, SummaryFile, true);
+  if (!SummaryFile.empty()) {
+    loadSummaryFile(M, SummaryFile.c_str(), true);
   }
-  if (SignatureFile != nullptr) {
-    loadSignatureFile(M, SignatureFile, true);
+  if (!SignatureFile.empty()) {
+    loadSignatureFile(M, SignatureFile.c_str(), true);
   }
   OverridesLoaded = true;
 }

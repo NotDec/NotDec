@@ -22,6 +22,13 @@ struct Options {
   std::string loadPostConstraintState;
   std::string emitMergeList;
   std::string semanticConfigPath;
+  // Semantic inputs are resolved in the driver and injected into the type
+  // recovery context.  Keeping them in Options (instead of reading getenv()
+  // inside MLsubRecovery) lets the root JSON document override the old
+  // environment-variable workflow at one place.
+  std::string summaryOverride;
+  std::string signatureOverride;
+  std::string extraConstraints;
   bool useMergeList = false;
   bool lateMergeList = false;
   std::string mergeListPath;

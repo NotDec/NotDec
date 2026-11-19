@@ -96,9 +96,11 @@ class MLsubRecovery {
   std::unique_ptr<llvm::CallGraph> CallG;
   std::optional<llvm::raw_fd_ostream> SCCsCatalog;
   std::unique_ptr<std::ofstream> BinarysubTraceFile;
-  const char *SummaryFile = std::getenv("NOTDEC_SUMMARY_OVERRIDE");
-  const char *SignatureFile = std::getenv("NOTDEC_SIGNATURE_OVERRIDE");
-  const char *ExtraConstraintsFile = std::getenv("NOTDEC_EXTRA_CONSTRAINTS");
+  // Empty means "not configured".  The driver resolves root JSON/environment
+  // inputs and injects them through setSemanticInputFiles().
+  std::string SummaryFile;
+  std::string SignatureFile;
+  std::string ExtraConstraintsFile;
   std::string MergeEvalDir;
   std::string EmitPostConstraintStateDir;
   std::string LoadPostConstraintStateDir;
@@ -180,6 +182,12 @@ public:
   MLsubRecovery(llvm::Module &Mod, llvm::ModuleAnalysisManager &MAM)
       : Mod(Mod), MAM(MAM) {}
 
+  void setSemanticInputFiles(std::string Summary, std::string Signature,
+                             std::string ExtraConstraints) {
+    SummaryFile = std::move(Summary);
+    SignatureFile = std::move(Signature);
+    ExtraConstraintsFile = std::move(ExtraConstraints);
+  }
   void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
   void setEmitMergeListPath(std::string Path) {
     EmitMergeListPath = std::move(Path);

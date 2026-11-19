@@ -206,6 +206,13 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.loadPostConstraintState = loadPostConstraintState;
   Out.Opts.emitMergeList = emitMergeList;
   Out.Opts.semanticConfigPath = interactiveConfig;
+  auto EnvString = [](const char *Name) {
+    const char *Value = std::getenv(Name);
+    return Value != nullptr ? std::string(Value) : std::string();
+  };
+  Out.Opts.summaryOverride = EnvString("NOTDEC_SUMMARY_OVERRIDE");
+  Out.Opts.signatureOverride = EnvString("NOTDEC_SIGNATURE_OVERRIDE");
+  Out.Opts.extraConstraints = EnvString("NOTDEC_EXTRA_CONSTRAINTS");
   Out.Opts.mergeListPath = mergeListPath;
   if (mergeMode == "list") {
     Out.Opts.useMergeList = true;
