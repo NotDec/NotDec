@@ -2908,6 +2908,47 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     Unite(*FromKey, *IntoKey);
   }
 
+  std::map<std::string, std::set<const binarysub::TypeNode *>> GroupFinalRoots;
+  if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
+    for (const MergeJournalEntry &Event : CommittedMergeEvents) {
+      std::string FromKey;
+      std::string IntoKey;
+      if (Event.FromAnchor) {
+        ValueSelector Selector;
+        std::string Error;
+        if (!tryMakeValueSelector(*Event.FromAnchor, Selector, Error)) {
+          continue;
+        }
+        FromKey = "r:" + std::to_string(static_cast<int>(Selector.kind)) +
+                  ":" + Selector.stable;
+      } else if (Event.FromPseudo) {
+        FromKey = "p:" +
+                  std::to_string(static_cast<int>(Event.FromPseudo->kind)) +
+                  ":" + Event.FromPseudo->stable;
+      }
+      if (Event.IntoAnchor) {
+        ValueSelector Selector;
+        std::string Error;
+        if (!tryMakeValueSelector(*Event.IntoAnchor, Selector, Error)) {
+          continue;
+        }
+        IntoKey = "r:" + std::to_string(static_cast<int>(Selector.kind)) +
+                  ":" + Selector.stable;
+      } else if (Event.IntoPseudo) {
+        IntoKey = "p:" +
+                  std::to_string(static_cast<int>(Event.IntoPseudo->kind)) +
+                  ":" + Event.IntoPseudo->stable;
+      }
+      if (FromKey.empty() || IntoKey.empty()) {
+        continue;
+      }
+      auto FromRoot = binarysub::resolve_variable(Event.From);
+      auto IntoRoot = binarysub::resolve_variable(Event.Into);
+      GroupFinalRoots[Find(FromKey)].insert(FromRoot.get());
+      GroupFinalRoots[Find(IntoKey)].insert(IntoRoot.get());
+    }
+  }
+
   std::map<std::string, std::vector<std::string>> Components;
   for (const auto &[Key, _] : Parent) {
     Components[Find(Key)].push_back(Key);
@@ -2929,6 +2970,15 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     }
     if (Group.members.size() + Group.pseudoMembers.size() < 2) {
       continue;
+    }
+    if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
+      auto FoundRoots = GroupFinalRoots.find(Find(Members.front()));
+      if (FoundRoots != GroupFinalRoots.end() &&
+          FoundRoots->second.size() > 1) {
+        llvm::errs() << "[merge-list:group-roots] "
+                     << FoundRoots->second.size()
+                     << " final root(s) for one exported group\n";
+      }
     }
     List.groups.push_back(std::move(Group));
   }
