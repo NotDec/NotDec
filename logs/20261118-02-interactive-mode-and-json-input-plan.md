@@ -334,3 +334,28 @@
 - 根配置 `extra_constraints` 在非 frozen `.ll` 上返回 1，校验生效。
 - 默认 auto 在 `02_ConstantAddr1`、`08_Memory1`、`10_BottomUp1` 上四份输出与
   旧 baseline 逐字节一致。
+
+### B2 完成：functions / pndiff 路径注入（`fbb38561`）
+
+- `Options` 增加 `polyFuncs`、`polyFuncsEnabled`、`pndiffPolicy`；
+  `parseCommandLine` 从旧 env 读取作为默认值，根配置覆盖。
+- `SemanticConfig::apply` 不再写 env，直接写 `Options`。
+- `PipelineOptions` / `PassEnv` / `MLsubRecovery::setSemanticInputFiles` 把六个
+  section 全部传到 type recovery。
+- `MLsubSupport.cpp` 增加进程级覆盖 `setPolyFuncsOverride` /
+  `setPNDiffPolicyOverride`；`loadPolyPolicyConfig` 和
+  `loadPNDiffPolicyConfig` 优先使用覆盖路径，未设置时回退旧 env。
+  这样 marking、SCC、constraint 三个阶段看到同一份配置，同时保留旧 env 跑法。
+- 修正 `PassEnv::build_passes` 之前遗漏的字段复制；验证时先确认了“坏 summary
+  文件”在 env 和根配置下都以同一错误 abort，证明路径确实被加载。
+- 移除临时 `NOTDEC_SEMANTIC_DIAG` 输出。
+
+验证：
+
+- `10_BottomUp1.ll` 的 `functions` 分别用 env 和根配置运行，四份类型输出逐字节一致。
+- `pndiff` 指向非法 JSON 时，根配置在 wasm 案例上以
+  `invalid NOTDEC_PNDIFF_POLICY_OVERRIDE` abort，证明该 section 已生效。
+- `summary_override` 指向非法 JSON 时，env 与根配置都 abort；合法 summary 的 env /
+  根配置四份输出一致。
+- 默认 auto 在 `02_ConstantAddr1`、`08_Memory1`、`10_BottomUp1` 上与旧 baseline
+  四份输出逐字节一致。
