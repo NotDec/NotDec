@@ -213,6 +213,21 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.summaryOverride = EnvString("NOTDEC_SUMMARY_OVERRIDE");
   Out.Opts.signatureOverride = EnvString("NOTDEC_SIGNATURE_OVERRIDE");
   Out.Opts.extraConstraints = EnvString("NOTDEC_EXTRA_CONSTRAINTS");
+  Out.Opts.polyFuncs = EnvString("NOTDEC_POLY_FUNCS");
+  auto EnvFlag = [](const char *Name) {
+    const char *Value = std::getenv(Name);
+    if (Value == nullptr) {
+      return false;
+    }
+    std::string Mode(Value);
+    for (char &C : Mode) {
+      C = static_cast<char>(std::tolower(static_cast<unsigned char>(C)));
+    }
+    return Mode != "0" && Mode != "off" && Mode != "false" && Mode != "no";
+  };
+  Out.Opts.polyFuncsEnabled =
+      Out.Opts.polyFuncs.empty() ? false : EnvFlag("NOTDEC_POLYMORPHIC_FUNCTIONS");
+  Out.Opts.pndiffPolicy = EnvString("NOTDEC_PNDIFF_POLICY_OVERRIDE");
   Out.Opts.mergeListPath = mergeListPath;
   if (mergeMode == "list") {
     Out.Opts.useMergeList = true;

@@ -29,6 +29,9 @@ struct Options {
   std::string summaryOverride;
   std::string signatureOverride;
   std::string extraConstraints;
+  std::string polyFuncs;
+  bool polyFuncsEnabled = false;
+  std::string pndiffPolicy;
   bool useMergeList = false;
   bool lateMergeList = false;
   std::string mergeListPath;

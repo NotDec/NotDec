@@ -361,7 +361,29 @@ bool hasBottomUpSubphaseTiming(const BottomUpSubphaseTiming &Timing) {
 // name list below is part of the tool and is always applied (NOTDEC_POLY_NAME_EXCLUDE
 // drops single entries); only the hand-curated per-binary policy stays opt-in.
 // NOTDEC_POLYMORPHIC_FUNCTIONS=1 enables the policy file.
+namespace {
+bool gPolyFuncsOverrideSet = false;
+bool gPolyFuncsOverrideEnabled = false;
+std::string gPolyFuncsOverridePath;
+bool gPNDiffOverrideSet = false;
+std::string gPNDiffOverridePath;
+} // namespace
+
+void setPolyFuncsOverride(std::string Path, bool Enabled) {
+  gPolyFuncsOverrideSet = true;
+  gPolyFuncsOverrideEnabled = Enabled;
+  gPolyFuncsOverridePath = std::move(Path);
+}
+
+void setPNDiffPolicyOverride(std::string Path) {
+  gPNDiffOverrideSet = true;
+  gPNDiffOverridePath = std::move(Path);
+}
+
 bool polyPolicyFileEnabled() {
+  if (gPolyFuncsOverrideSet) {
+    return gPolyFuncsOverrideEnabled;
+  }
   static const bool Enabled =
       binarysub::env_flag("NOTDEC_POLYMORPHIC_FUNCTIONS");
   return Enabled;
@@ -905,8 +927,15 @@ std::string appendJSONIndexPath(llvm::StringRef Base, size_t Index) {
 
 PolyPolicyConfig loadPolyPolicyConfig() {
   PolyPolicyConfig Config;
-  auto *PolicyFile = std::getenv("NOTDEC_POLY_FUNCS");
-  if (PolicyFile == nullptr) {
+  const char *PolicyFile = nullptr;
+  if (gPolyFuncsOverrideSet) {
+    PolicyFile = gPolyFuncsOverridePath.empty()
+                     ? nullptr
+                     : gPolyFuncsOverridePath.c_str();
+  } else {
+    PolicyFile = std::getenv("NOTDEC_POLY_FUNCS");
+  }
+  if (PolicyFile == nullptr || std::strlen(PolicyFile) == 0) {
     return Config;
   }
   if (!polyPolicyFileEnabled()) {
@@ -1174,7 +1203,14 @@ PolyPolicyConfig loadPolyPolicyConfig() {
 
 PNDiffPolicyConfig loadPNDiffPolicyConfig() {
   PNDiffPolicyConfig Config;
-  auto *PolicyFile = std::getenv("NOTDEC_PNDIFF_POLICY_OVERRIDE");
+  const char *PolicyFile = nullptr;
+  if (gPNDiffOverrideSet) {
+    PolicyFile = gPNDiffOverridePath.empty()
+                     ? nullptr
+                     : gPNDiffOverridePath.c_str();
+  } else {
+    PolicyFile = std::getenv("NOTDEC_PNDIFF_POLICY_OVERRIDE");
+  }
   if (PolicyFile == nullptr || std::strlen(PolicyFile) == 0) {
     return Config;
   }

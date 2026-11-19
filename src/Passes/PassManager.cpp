@@ -179,7 +179,8 @@ void PassEnv::prepareTypeRecoveryContext() {
   TR->setMergeStructPtrLoadStore(MergeStructPtrLoadStore);
   TR->setEmitMergeListPath(EmitMergeListPath);
   TR->setSemanticInputFiles(SummaryOverride, SignatureOverride,
-                            ExtraConstraints);
+                            ExtraConstraints, PolyFuncs, PolyFuncsEnabled,
+                            PNDiffPolicy);
   if (UseMergeList) {
     TR->setMergeListMode(MergeListPath);
     TR->setLateMergeList(LateMergeList);
@@ -215,6 +216,9 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   Pipeline.SummaryOverride = Opts.summaryOverride;
   Pipeline.SignatureOverride = Opts.signatureOverride;
   Pipeline.ExtraConstraints = Opts.extraConstraints;
+  Pipeline.PolyFuncs = Opts.polyFuncs;
+  Pipeline.PolyFuncsEnabled = Opts.polyFuncsEnabled;
+  Pipeline.PNDiffPolicy = Opts.pndiffPolicy;
   if (!PE.build_passes(Pipeline, Error)) {
     return false;
   }
@@ -311,6 +315,12 @@ bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
   UseMergeList = Opts.UseMergeList;
   LateMergeList = Opts.LateMergeList;
   MergeListPath = Opts.MergeListPath;
+  SummaryOverride = Opts.SummaryOverride;
+  SignatureOverride = Opts.SignatureOverride;
+  ExtraConstraints = Opts.ExtraConstraints;
+  PolyFuncs = Opts.PolyFuncs;
+  PolyFuncsEnabled = Opts.PolyFuncsEnabled;
+  PNDiffPolicy = Opts.PNDiffPolicy;
   TypeRecoveryLevel = Opts.Level;
   MergeStructPtrLoadStore = Opts.MergeStructPtrLoadStore;
   int level = Opts.Level;

@@ -46,6 +46,9 @@ struct PipelineOptions {
   std::string SummaryOverride;
   std::string SignatureOverride;
   std::string ExtraConstraints;
+  std::string PolyFuncs;
+  bool PolyFuncsEnabled = false;
+  std::string PNDiffPolicy;
 };
 
 struct PassEnv {
@@ -77,6 +80,9 @@ struct PassEnv {
   std::string SummaryOverride;
   std::string SignatureOverride;
   std::string ExtraConstraints;
+  std::string PolyFuncs;
+  bool PolyFuncsEnabled = false;
+  std::string PNDiffPolicy;
   int TypeRecoveryLevel = 0;
   bool MergeStructPtrLoadStore = false;
 

@@ -120,20 +120,9 @@ bool applySemanticConfig(const SemanticConfig &Config, notdec::Options &Opts,
                          std::string &Error) {
   (void)Error;
 
-  auto SetEnv = [](const char *Name, const std::string &Value) {
-    const char *Old = std::getenv(Name);
-    if (Old != nullptr && Value != Old) {
-      llvm::errs() << "Warning: semantic config overrides " << Name << "='"
-                   << Old << "' with '" << Value << "'\n";
-    }
-    if (setenv(Name, Value.c_str(), 1) != 0) {
-      llvm::errs() << "Warning: failed to set " << Name << "\n";
-    }
-  };
-
   if (!Config.Functions.empty()) {
-    SetEnv("NOTDEC_POLY_FUNCS", Config.Functions);
-    SetEnv("NOTDEC_POLYMORPHIC_FUNCTIONS", "1");
+    Opts.polyFuncs = Config.Functions;
+    Opts.polyFuncsEnabled = true;
   }
   if (!Config.ExtraConstraints.empty()) {
     Opts.extraConstraints = Config.ExtraConstraints;
@@ -145,7 +134,7 @@ bool applySemanticConfig(const SemanticConfig &Config, notdec::Options &Opts,
     Opts.signatureOverride = Config.SignatureOverride;
   }
   if (!Config.PNDiff.empty()) {
-    SetEnv("NOTDEC_PNDIFF_POLICY_OVERRIDE", Config.PNDiff);
+    Opts.pndiffPolicy = Config.PNDiff;
   }
 
   if (Config.Mode == "list") {

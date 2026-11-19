@@ -42,6 +42,12 @@ namespace notdec::mlsub {
 
 using binarysub::SimpleType;
 
+// Defined in MLsubSupport.cpp; forward-declared here so the small setter can
+// live in the class without pulling the internal support header into every
+// recovery user.
+void setPolyFuncsOverride(std::string Path, bool Enabled);
+void setPNDiffPolicyOverride(std::string Path);
+
 class MergePolicyEval;
 struct ConstraintsGenerator;
 
@@ -183,10 +189,13 @@ public:
       : Mod(Mod), MAM(MAM) {}
 
   void setSemanticInputFiles(std::string Summary, std::string Signature,
-                             std::string ExtraConstraints) {
+                             std::string ExtraConstraints, std::string PolyFuncs,
+                             bool PolyFuncsEnabled, std::string PNDiffPolicy) {
     SummaryFile = std::move(Summary);
     SignatureFile = std::move(Signature);
     ExtraConstraintsFile = std::move(ExtraConstraints);
+    setPolyFuncsOverride(std::move(PolyFuncs), PolyFuncsEnabled);
+    setPNDiffPolicyOverride(std::move(PNDiffPolicy));
   }
   void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
   void setEmitMergeListPath(std::string Path) {

@@ -138,6 +138,14 @@ bool envFlagEnabled(llvm::StringRef Name);
 bool callSlotDecisionLoggingEnabled();
 bool isBuiltinPolymorphicBufferFunctionName(llvm::StringRef Name);
 PolyPolicyConfig loadPolyPolicyConfig();
+
+// Process-wide semantic-input overrides.  The root JSON document is a
+// per-process configuration, and several generators/marking passes each load
+// the same documents; overriding the two path lookups here avoids threading a
+// new parameter through every call site while keeping the old env paths as the
+// fallback.
+void setPolyFuncsOverride(std::string Path, bool Enabled);
+void setPNDiffPolicyOverride(std::string Path);
 PNDiffPolicyConfig loadPNDiffPolicyConfig();
 
 ProcessCpuSnapshot currentProcessCpuTime();
