@@ -419,21 +419,12 @@ struct ConstraintsGenerator {
   struct MergeJournalEntry {
     SimpleType From;
     SimpleType Into;
-    // One member per side, chosen by the smallest stable key among the class
-    // values at merge time.  A member is a value selector plus an optional
-    // callsite stack; the stack is non-empty only for a summary copy.  The list
-    // is an equivalence relation, so a single member per side is enough;
-    // exporting every class member would freeze members that only joined
-    // through a reverse-edge and change the replay.
-    std::optional<MergeListMember> FromAnchor;
-    std::optional<MergeListMember> IntoAnchor;
     binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
   };
   bool MergeJournalEnabled = false;
-  std::size_t MergeJournalSyntheticSkipped = 0;
-  // Diagnostic counters indexed by binarysub::MergeOrigin.  Unlike the
-  // journal, these count recursive and reverse-edge merges too, which is what
-  // an attribution of the list/auto difference needs.
+  // Diagnostic counters indexed by binarysub::MergeOrigin.  These include
+  // recursive and reverse-edge merges; the journal itself also keeps every
+  // committed merge, because the exported list is an equivalence class.
   std::map<int, std::size_t> MergeOriginCounts;
   std::vector<MergeJournalEntry> CommittedMergeEvents;
   std::vector<std::vector<MergeJournalEntry>> MergeJournalTransactions;
@@ -463,8 +454,6 @@ struct ConstraintsGenerator {
   void registerInstantiatedValue(
       const std::vector<MergeListMember> &SourceRefs,
       const SimpleType &Target, llvm::StringRef Callsite);
-  std::optional<MergeListMember> findMergeAnchor(const SimpleType &Root,
-                                                 const SimpleType &Other) const;
   SimpleType findInstantiatedNode(const MergeListMember &Value) const;
 
   // List mode: heuristic merge policies are off, reverse-edge stays on.  Value

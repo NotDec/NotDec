@@ -2807,11 +2807,7 @@ void ConstraintsGenerator::rollbackMergeJournalTransaction() {
 
 void ConstraintsGenerator::recordMergeJournalEvent(
     const binarysub::MergeEvent &Event) {
-  const bool IncludeReverse =
-      binarysub::env_flag("NOTDEC_MERGE_JOURNAL_INCLUDE_REVERSE");
-  if (!MergeJournalEnabled || !Event.topLevel ||
-      (Event.origin == binarysub::MergeOrigin::ReverseEdgeRule &&
-       !IncludeReverse)) {
+  if (!MergeJournalEnabled) {
     return;
   }
   const SimpleType &From = Event.from;
@@ -2819,36 +2815,10 @@ void ConstraintsGenerator::recordMergeJournalEvent(
   if (!From || !Into || From.get() == Into.get()) {
     return;
   }
-
-  auto FromAnchor = findMergeAnchor(From, Into);
-  auto IntoAnchor = findMergeAnchor(Into, From);
-  if (!FromAnchor || !IntoAnchor) {
-    ++MergeJournalSyntheticSkipped;
-    if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
-      auto Describe = [](const SimpleType &Ty) {
-        auto *Var = Ty ? Ty->getAsVariableState() : nullptr;
-        if (Var == nullptr) {
-          return std::string("<non-variable>");
-        }
-        return "vs#" + std::to_string(Var->id) + " lvl=" +
-               std::to_string(Var->level) + " size=" +
-               std::to_string(Var->size) + " lb=" +
-               std::to_string(Var->lowerBounds.size()) + " ub=" +
-               std::to_string(Var->upperBounds.size());
-      };
-      llvm::errs() << "[merge-journal:no-anchor] origin="
-                   << binarysub::merge_origin_name(Event.origin)
-                   << " from=" << Describe(From)
-                   << " into=" << Describe(Into) << "\n";
-    }
-    return;
-  }
-
   auto &Target = MergeJournalTransactions.empty()
                      ? CommittedMergeEvents
                      : MergeJournalTransactions.back();
-  Target.push_back({From, Into, std::move(FromAnchor),
-                    std::move(IntoAnchor), Event.origin});
+  Target.push_back({From, Into, Event.origin});
 }
 
 MergeList ConstraintsGenerator::buildMergeList() const {
@@ -2857,84 +2827,77 @@ MergeList ConstraintsGenerator::buildMergeList() const {
     return List;
   }
 
-  // Every anchor is already a MergeListMember: a value selector plus an
-  // optional callsite stack.  Use dense integer ids for the union-find so the
-  // member key stays a real value instead of a concatenated string that could
-  // collide across a callsite boundary.
-  std::map<MergeListMember, int> MemberIds;
-  std::vector<MergeListMember> Members;
-  std::vector<int> Parent;
-  std::function<int(int)> Find = [&](int Id) -> int {
-    if (Parent[Id] == Id) {
-      return Id;
-    }
-    Parent[Id] = Find(Parent[Id]);
-    return Parent[Id];
-  };
-  auto Ensure = [&](const MergeListMember &Member) -> int {
-    auto Found = MemberIds.find(Member);
-    if (Found != MemberIds.end()) {
-      return Found->second;
-    }
-    const int Id = static_cast<int>(Members.size());
-    MemberIds.emplace(Member, Id);
-    Members.push_back(Member);
-    Parent.push_back(Id);
-    return Id;
-  };
-  auto Unite = [&](int Left, int Right) {
-    const int LeftRoot = Find(Left);
-    const int RightRoot = Find(Right);
-    if (LeftRoot != RightRoot) {
-      Parent[RightRoot] = LeftRoot;
-    }
-  };
-
+  // A merge list is an equivalence-class input.  Every committed merge --
+  // host, same-level, bound-evidence, reverse-edge, recursive -- is just an
+  // edge in that class.  Collect the final roots touched by any edge and
+  // export every value / instantiated reference belonging to the root.  This
+  // avoids choosing one anchor per side, which cannot reconstruct a class
+  // whose internal merges were dropped.
+  std::set<const binarysub::TypeNode *> Roots;
   for (const MergeJournalEntry &Event : CommittedMergeEvents) {
-    if (!Event.FromAnchor || !Event.IntoAnchor) {
+    for (const SimpleType &Side : {Event.From, Event.Into}) {
+      auto Root = binarysub::resolve_variable(Side);
+      if (Root && Root->isVariableState()) {
+        Roots.insert(Root.get());
+      }
+    }
+  }
+
+  std::map<const binarysub::TypeNode *, std::vector<MergeListMember>> ByRoot;
+  for (const auto &Entry : NodeValues) {
+    auto Root = binarysub::resolve_variable(
+        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first)));
+    if (!Root || !Root->isVariableState()) {
       continue;
     }
-    Unite(Ensure(*Event.FromAnchor), Ensure(*Event.IntoAnchor));
-  }
-
-  std::map<int, std::set<const binarysub::TypeNode *>> GroupFinalRoots;
-  if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
-    for (const MergeJournalEntry &Event : CommittedMergeEvents) {
-      if (!Event.FromAnchor || !Event.IntoAnchor) {
-        continue;
+    for (const ExtValuePtr &Value : Entry.second) {
+      auto Mapped = V2N.find(Value);
+      if (Mapped != V2N.end()) {
+        auto MappedRoot = binarysub::resolve_variable(Mapped->second);
+        if (!MappedRoot || MappedRoot.get() != Root.get()) {
+          continue;
+        }
       }
-      const int FromId = Ensure(*Event.FromAnchor);
-      const int IntoId = Ensure(*Event.IntoAnchor);
-      auto FromRoot = binarysub::resolve_variable(Event.From);
-      auto IntoRoot = binarysub::resolve_variable(Event.Into);
-      GroupFinalRoots[Find(FromId)].insert(FromRoot.get());
-      GroupFinalRoots[Find(IntoId)].insert(IntoRoot.get());
+      ValueSelector Selector;
+      std::string Error;
+      if (tryMakeValueSelector(Value, Selector, Error)) {
+        ByRoot[Root.get()].push_back({Selector, {}});
+      }
+    }
+  }
+  const auto &Store = instantiationProvenance();
+  for (const auto &Entry : Store.ByNode) {
+    auto Root = binarysub::resolve_variable(
+        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first)));
+    if (!Root || !Root->isVariableState()) {
+      continue;
+    }
+    for (const MergeListMember &Value : Entry.second) {
+      auto Mapped = Store.ByRef.find(Value);
+      if (Mapped != Store.ByRef.end()) {
+        auto MappedRoot = binarysub::resolve_variable(
+            SimpleType(const_cast<binarysub::TypeNode *>(Mapped->second)));
+        if (!MappedRoot || MappedRoot.get() != Root.get()) {
+          continue;
+        }
+      }
+      ByRoot[Root.get()].push_back(Value);
     }
   }
 
-  std::map<int, std::vector<int>> Components;
-  for (int Id = 0; Id < static_cast<int>(Members.size()); ++Id) {
-    Components[Find(Id)].push_back(Id);
-  }
-  for (auto &[Root, Ids] : Components) {
-    (void)Root;
-    if (Ids.size() < 2) {
+  for (const binarysub::TypeNode *Root : Roots) {
+    auto Found = ByRoot.find(Root);
+    if (Found == ByRoot.end()) {
+      continue;
+    }
+    auto &Members = Found->second;
+    std::sort(Members.begin(), Members.end());
+    Members.erase(std::unique(Members.begin(), Members.end()), Members.end());
+    if (Members.size() < 2) {
       continue;
     }
     MergeListGroup Group;
-    for (int Id : Ids) {
-      Group.members.push_back(Members[Id]);
-    }
-    std::sort(Group.members.begin(), Group.members.end());
-    if (binarysub::env_flag("NOTDEC_MERGE_JOURNAL_DIAG")) {
-      auto FoundRoots = GroupFinalRoots.find(Find(Ids.front()));
-      if (FoundRoots != GroupFinalRoots.end() &&
-          FoundRoots->second.size() > 1) {
-        llvm::errs() << "[merge-list:group-roots] "
-                     << FoundRoots->second.size()
-                     << " final root(s) for one exported group\n";
-      }
-    }
+    Group.members = std::move(Members);
     List.groups.push_back(std::move(Group));
   }
 
@@ -3031,82 +2994,6 @@ ConstraintsGenerator::findInstantiatedNode(const MergeListMember &Value) const {
       SimpleType(const_cast<binarysub::TypeNode *>(Found->second)));
 }
 
-std::optional<MergeListMember>
-ConstraintsGenerator::findMergeAnchor(const SimpleType &Root,
-                                      const SimpleType &Other) const {
-  auto BelongsTo = [&](const SimpleType &Key) {
-    auto Current = Key;
-    while (Current) {
-      if (Current.get() == Root.get()) {
-        return true;
-      }
-      if (Current.get() == Other.get()) {
-        return false;
-      }
-      auto *Var = Current->getAsVariableState();
-      if (Var == nullptr || !Var->mergedInto) {
-        return false;
-      }
-      Current = Var->mergedInto;
-    }
-    return false;
-  };
-  std::optional<MergeListMember> Anchor;
-  for (const auto &Entry : NodeValues) {
-    auto KeyNode =
-        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first));
-    if (!BelongsTo(KeyNode)) {
-      continue;
-    }
-    for (const ExtValuePtr &Value : Entry.second) {
-      // NodeValues is an append-only creation index.  A value can be remapped
-      // to another node (casts, constant aliases) without a merge, so consult
-      // the authoritative V2N mapping when the value has one.  Otherwise a
-      // stale creation entry can contribute a value from an unrelated class,
-      // and the exported group over-merges.
-      auto Mapped = V2N.find(Value);
-      if (Mapped != V2N.end()) {
-        // Use the raw V2N target: onVariableMerged() already set
-        // fromVar->mergedInto, so resolving first would collapse both sides to
-        // the destination and reject every `from` anchor.
-        if (!BelongsTo(Mapped->second)) {
-          continue;
-        }
-      }
-      ValueSelector Selector;
-      std::string Error;
-      if (!tryMakeValueSelector(Value, Selector, Error)) {
-        continue;
-      }
-      MergeListMember Candidate{Selector, {}};
-      if (!Anchor || Candidate < *Anchor) {
-        Anchor = std::move(Candidate);
-      }
-    }
-  }
-  const auto &Store = instantiationProvenance();
-  for (const auto &Entry : Store.ByNode) {
-    auto KeyNode =
-        SimpleType(const_cast<binarysub::TypeNode *>(Entry.first));
-    if (!BelongsTo(KeyNode)) {
-      continue;
-    }
-    for (const MergeListMember &Value : Entry.second) {
-      auto Mapped = Store.ByRef.find(Value);
-      if (Mapped != Store.ByRef.end()) {
-        auto MappedRoot = binarysub::resolve_variable(
-            SimpleType(const_cast<binarysub::TypeNode *>(Mapped->second)));
-        if (!MappedRoot || !BelongsTo(MappedRoot)) {
-          continue;
-        }
-      }
-      if (!Anchor || Value < *Anchor) {
-        Anchor = Value;
-      }
-    }
-  }
-  return Anchor;
-}
 
 void ConstraintsGenerator::setMergeGroups(
     std::vector<ResolvedMergeGroup> Groups) {

@@ -487,3 +487,77 @@
 - 旧的 `pseudo_members`、`--merge-apply=late`、`bindSummaryPseudoValues`
   记录保留为历史；本节的实现取代它们。
 - 旧版本合并列表不再兼容，需要从 auto 重新导出。
+
+## 2026-11-19 追加：Merge list 按最终等价类导出
+
+用户原始要求：
+
+> 怎么说得这么复杂，我的理解是，就导出就行了。本来我们导出也是必须按照
+> 等价类导出的，把他们自然加进来。如果和之前是同一个等价类的话，自然就
+> 放进去了。感觉也没必要有任何独立处理的部分。为了简化的话，全都合并起来
+> 吧？理论上语义是完全一致的？
+
+### 问题
+
+`MergeEvent.topLevel` 只表示“host/constrain 直接请求”还是“重放另一个
+merge 的 bounds 时排进来的”。`recordMergeJournalEvent` 之前只记录
+`topLevel=true` 且非 reverse 的事件；`buildMergeList` 每个事件又只取
+每侧一个 anchor（`findMergeAnchor`）做 union-find。
+
+fortune 源码 IR 实测：
+
+- Auto 共 135 个 merge：top-level 非 reverse 92 个，recursive 非 reverse
+  35 个（13 same-level + 22 bound-evidence），reverse 8 个（4 top + 4
+  recursive）。
+- List 的 `pre-merged` 正好是 92，说明 top-level 决策都已记录；缺口是 35
+  个 recursive 非 reverse，减去 List 多出的 1 个 reverse，差 34。
+- `MergeEvent` 原注释假设 recursive 可以重算；List 把所有 merge 提前到
+  canonical merge point 后，原来的 bounds 不存在，假设不成立。
+- 即使把 recursive 事件也记录，只取 anchor 仍不能重建完整等价类；按最终
+  等价类导出才是正确模型。
+
+### 实现
+
+- `external/binarysub/include/binarysub/binarysub-core.h`：更新 `topLevel`
+  注释，说明等价类导出必须记录 recursive merge。
+- `include/notdec/TypeRecovery/mlsub/ConstraintsGenerator.h`：
+  - `MergeJournalEntry` 只保留 `From`、`Into`、`Origin`，删除
+    `FromAnchor`/`IntoAnchor`；
+  - 删除 `MergeJournalSyntheticSkipped`、`findMergeAnchor` 声明。
+- `src/TypeRecovery/mlsub/ConstraintsGenerator.cpp`：
+  - `recordMergeJournalEvent` 记录**所有** committed merge，不再按
+    `topLevel` / `ReverseEdgeRule` 过滤，也不再要求 anchor；
+  - `buildMergeList` 先收集事件涉及的最终 root，再一次性从 `NodeValues`
+    和 `InstantiationProvenance::ByNode` 收集该 root 的所有 member
+    （含 callsite 栈），按 root 导出完整等价类；
+  - 删除 `findMergeAnchor` 和 anchor union-find。
+- `src/TypeRecovery/mlsub/MLsubRecovery.cpp`：导出日志去掉 skipped 计数。
+
+设计含义：Merge list 就是最终等价类；host、same-level、bound-evidence、
+reverse-edge、recursive 都只是同一等价类里的边，不再区分。List 把这些类
+提前合并，reverse-edge 仍在本地运行；如果类已经闭合，它不会引入跨类的新
+合并。
+
+### 验证
+
+- `cmake --build build --target all -j 8` 通过。
+- `ConstraintsGeneratorTest` 26/26，`TypeBuilderTest` 9/9。
+- `ctest -R 'notdec.type_recovery.(llvm_ir|realworld).tr_level_2'` 2/2。
+- fortune 源码 IR（33 函数，去 debug + 类型名匿名化）：
+  - Auto：19 group、139 journal event、158 member；List：135 pre + 4
+    instantiated。
+  - `ut#`：auto 33，list 35。
+  - truth：coverage 33/1159，bad_unions 0，fragmented_nodes 8，merged 139，
+    与 auto 的 8/139 一致。
+  - Debug IR 与 stripped IR 同列表：2438 个共同 label，0 个 UType 变化。
+  - Auto 与 List 有 2 个 label 的显示不同：`@Fortfile` 展开 vs 共享
+    `@u20`，`add_dir::%child` 展开 vs 共享别名；类型结构相同，是共享/代表
+    元编号差异，不是类型语义差异。
+- 旧列表不需要迁移：新代码重新导出即可；旧列表仍可读，但只包含 top-level
+  等价类，效果是旧的 40 个 `ut#`。
+
+### 计划调整
+
+- 原“只记录 top-level、recursive 可重算”的方案被本节取代。
+- 不再需要 `NOTDEC_MERGE_JOURNAL_INCLUDE_REVERSE` 这类分事件类别的导出
+  开关；列表就是等价类。
