@@ -105,4 +105,71 @@ YAML/TOML 输入、函数子集/模块标签（TODO #3/#4）。
 
 ## 实现日志
 
-（待追加）
+### M1 诊断框架与廉价修复（完成）
+
+llvm2c 子模块提交：
+
+- `d7fe134` diag: structured codegen diagnostics with best-effort degradation
+  - 新增 `include/notdec-backends/Core/CodegenDiagnostics.h` 和
+    `lib/notdec-llvm2c/CodegenDiagnostics.cpp`：按 (级别, 函数, 消息) 聚合、
+    每函数 `degraded` 状态、`writeJSON`。
+  - `include/notdec-llvm2c/Interface.h`：`Options` 增加 `diagnosticsPath`/`strict`；
+    新增 `CodegenRequest` 和 `CodegenDiagnostics decompileModule(CodegenRequest, OS)`；
+    旧签名保留为 inline 兼容壳。
+  - `include/notdec-llvm2c/Commandlines.def`：`--llvm2c-diag`、`--llvm2c-strict`。
+  - `SAContext` 持有 `CodegenDiagnostics &`，`TypeBuilder` 持有诊断指针
+    (`setDiagnostics`/`reportTypeFallback`)。
+  - `TypeBuilder::visitType` 的未支持类型分支从 `std::abort()` 改成
+    `char[N]`/`void` + 诊断；`createFunctionDecl` 把数组返回值换成 `void*`；
+    `getIntrinsic(llvm::Function&)` 未知 intrinsic 按 IR 签名声明；`createDecls`
+    跳过 `use_empty()` 的 intrinsic 声明（`<4 x i32>` 崩溃的真正原因），
+    `Creating struct:` 的 errs 降级成 note。
+  - `CFGBuilder::visitStoreInst/visitLoadInst` 的 `Cannot find type` 警告改成
+    诊断；`visitAllocaInst` 的 void 类型退化成 `char`；global 恢复成 void 时
+    退化成 `void*`/`char`。
+  - `ClangTypeResult::getTypeSize/getTypeSizeInChars` 的 `DeclMap.at` 改成
+    `find` 降级，`tryAddZero`/`tryHandlePtrAdd`/全局初始化器的 `DeclMap.at`
+    同样降级——它们是 release 下 out_of_range 崩溃的来源。
+  - `Utils.cpp:buildAST` 改用模块 target triple（空 triple 回退
+    `wasm32-unknown-wasi`），`decompileModule` 增加 AST 指针宽度与模块
+    DataLayout 的一致性诊断。
+  - `TypeManager.cpp:convertType` 的 Record/Union/Recursive 类型改用
+    `ElaboratedTypeKeyword::Struct/Union`，`TypeBuilder::visitStructType` 同步，
+    修掉产物里缺 `struct`/`union` 标签的非法 C。
+- `a1d3a39` gep: make GEP lowering total via byte-offset fallback
+  - `tryStructuralGEP` 并行跟踪 IR 类型与 clang 类型，每步校验步长/元素大小，
+    结构体字段索引加上界检查；`buildByteOffsetGEP` 按 IR 类型 + DataLayout
+    计算字节偏移，动态索引物化为 i64 乘法；i8 GEP 直接走字节路径；
+    `handleGEP(Ctx, EB, TB, GEPOperator&, FunctionName)` 成为全函数。
+
+顶层提交：`src/main.cpp` 只保留一行说明（`--llvm2c-diag/--llvm2c-strict` 由
+llvm2c 的 `Commandlines.def` 注册，NotDec 侧不重复定义）。
+
+验证（命令与结果）：
+
+- `cmake --build build --target all -j 8`：通过。
+- `ctest --test-dir build -j 4`：51/53 通过；失败的两个
+  `structuring-smoke`、`sailr-bench2-migration` 在 stash 掉 llvm2c 改动后重建
+  `notdec-llvm2c-exe` 仍然失败，属于既有失败。
+- SysY 99 case：`make test CLANG=llvm-22.1.0.obj/bin/clang
+  LLVM2C=build/external/NotDec-llvm2c/bin/notdec-llvm2c` 产出 99 个 `.dec.c`；
+  逐个 `clang -fsyntax-only` 得 95 个 0 error，4 个失败全部是既有问题
+  （匿名 struct 声明、数组上取成员：`80_chaos_token`、`84_long_array2`、
+  `79_var_name`、`95_float`）。
+- fortune：`notdec input.ll --tr-level=2 --merge-mode=list
+  --merge-list=merge-list.json --llvm2c-diag=/tmp/fortune-diag.json
+  -o /tmp/fortune.c` 退出码 0，产物 157KB，25 个函数，
+  `degraded_functions=0`、`errors=0`、`warnings=234`、`notes=11`；
+  `clang -fsyntax-only` 0 error。
+- 20 行 `-O0` C 冒烟用例：改造前 20 个语法错误，改造后 0。
+
+M2 待办（从本轮实测中新增/细化）：
+
+- `getFunctionType` 的 ABI 边界规则：IR 是 `ptr` 的参数/返回值不得打印成整数
+  （当前 `printf` 首参打印成 `long`）。
+- 字段宽度与恢复范围一致性：`convertStruct/convertUnion` 里字段类型的 clang
+  大小必须等于 `FieldDecl::R.Size`，否则布局会漂移（实测
+  `void*` 字段落在 4 字节 range 上）。
+- `ClangTypeResult::tryHandlePtrAdd` 把索引当字节偏移处理，与 GEP 的结构化
+  路径语义重叠，需要复核 `p + 8L` 这类结果是否应按字节解释。
+- 形式 C 的 `CanonicalizeGEPPass`（本模块当前只在后端做字节回退）。

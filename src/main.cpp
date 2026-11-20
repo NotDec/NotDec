@@ -101,6 +101,9 @@ int main(int argc, char *argv[]) {
   auto &M = Ctx.getModule();
   auto llvm2cOpts = notdec::cli::llvm2cOptions();
   llvm2cOpts.workDir = Ctx.opt.workDir;
+  // --llvm2c-diag / --llvm2c-strict 由 llvm2c 的 Commandlines.def 注册，
+  // getLLVM2COptions() 已经把取值填进 llvm2cOpts，这里不再重复定义同名选项
+  // （同一个进程里重复注册会让 llvm::cl 直接报 CommandLine Error）。
   notdec::passes::DecompileConfig conf(M, Driver.OutputPath, Driver.HTypeDumpPath,
                                        Ctx.opt, llvm2cOpts);
   std::string PipelineError;
