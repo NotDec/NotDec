@@ -3,6 +3,13 @@
 ## TODO
 1. 对库函数的复杂结构体类型，类型推理核心算法和框架的支持
 2. 和llvm2c的对接和交互，支持设置结构体名字，成员名字，值/变量的名字。
+   - 已支持：`names.json` 以稳定值选择器为 anchor，设置 struct/union 名、按字节
+     offset 设置成员名、按值选择器设置变量/函数名；`--emit-type-catalog` 导出
+     decl 目录；产物侧的 `names-applied.json`、`--llvm2c-diag` 诊断和
+     `--llvm2c-strict` 回归开关。
+   - 待补：同一布局的多个低级 decl（catalog 里 `layout_group` 标出的重复）需要
+     在类型 lowering 去重，命名层只标注不合并；成员名目前只能按字节 offset 指定。
+   - 规划与实现记录见 `logs/20261120-01-llvm2c-codegen-bridge-plan.md`。
 3. 支持函数打标签，核心算法层根据标签分在不同模块，模块间隔离，降低复杂度。
 4. 支持用户从一小部分函数开始，后面不断把新的函数加入进来。
 

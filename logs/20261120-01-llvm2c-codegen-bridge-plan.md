@@ -288,6 +288,27 @@ NotDec 提交内容：
   `file_list`/`fortfile`/`fp`）。
 - `ctest -j 4`：51/53（两个既有失败）；SysY 99 case 全部产出。
 
+### 补充：剩余 abort 的处置
+
+llvm2c 提交 `3ca937f`：
+
+- `ExprBuilder::makeFallbackExpr`：标量/指针生成 0，其它类型返回 nullptr。
+- 未知 ConstantExpr / 未知 Constant / 未处理值种类 / 未知一元 opcode /
+  未知 cast opcode 都改成"兜底 + 诊断"，strict 下保留 abort。
+- 剩余 `std::abort()` 只有三类：strict 门控、`LLVM_DEBUG` 调试期、环境/配置
+  错误（workdir 创建失败、未知 structurer）。
+
+### 最终验证（本轮结束状态）
+
+- `cmake --build build --target all -j 8`：通过。
+- `ctest --test-dir build -j 4`：51/53；`structuring-smoke`、
+  `sailr-bench2-migration` 在 stash 掉全部 llvm2c 改动后同样失败（既有）。
+- SysY 99 case：99 个 `.dec.c`，语法失败集合与基线一致（4 个既有匿名 struct）。
+- fortune `make decompile`：`out/list.c` 160KB、`clang -fsyntax-only` 通过、
+  `llvm2c-diag.json` errors=0 / degraded_functions=0、
+  `names-applied.json` 6 条 applied。
+- 20 行 `-O0` 冒烟用例：类型名/字段名/值名同时生效，0 语法错误。
+
 M3 剩余：结构等价的多个 decl 目前只命名 anchor 命中的那一个。catalog 现在用
 `layout_group`/`layout_twins` 标出重复布局（fortune 有 18 组，最大一组 28 个
 decl），命名时给一条 warning 说明同布局的其它 decl 保持生成名。真正的去重属于
