@@ -103,6 +103,26 @@ static cl::list<std::string> primitiveSemanticLatticeFiles(
              "file. May be specified multiple times."),
     cl::value_desc("path.dot"), cl::ZeroOrMore, cl::cat(NotdecCat));
 
+static cl::opt<std::string> namesPath(
+    "names",
+    cl::desc("JSON name bindings (struct/union/field names keyed by value "
+             "selectors). Equivalent to the 'names' key in the semantic "
+             "config."),
+    cl::init(""), cl::value_desc("names.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
+static cl::opt<std::string> emitTypeCatalog(
+    "emit-type-catalog",
+    cl::desc("Write the recovered type/decl catalog (JSON) to this file."),
+    cl::init(""), cl::value_desc("type-catalog.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
+static cl::opt<std::string> namesReportPath(
+    "names-report",
+    cl::desc("Write the name-binding application report (JSON) to this file."),
+    cl::init(""), cl::value_desc("names-applied.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
 static cl::opt<bool> genWorkDir(
     "gen-work-dir",
     cl::desc("Generate intermediate work files in a work directory."),
@@ -198,6 +218,9 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.emitPostConstraintState = emitPostConstraintState;
   Out.Opts.loadPostConstraintState = loadPostConstraintState;
   Out.Opts.emitMergeList = emitMergeList;
+  Out.Opts.namesPath = namesPath;
+  Out.Opts.emitTypeCatalog = emitTypeCatalog;
+  Out.Opts.namesReportPath = namesReportPath;
   Out.Opts.semanticConfigPath = interactiveConfig;
   auto EnvString = [](const char *Name) {
     const char *Value = std::getenv(Name);

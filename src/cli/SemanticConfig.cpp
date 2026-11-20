@@ -67,7 +67,7 @@ bool loadSemanticConfig(llvm::StringRef Path, SemanticConfig &Config,
 
   static const std::set<std::string> Allowed = {
       "version", "mode", "functions", "extra_constraints", "summary_override",
-      "signature_override", "pndiff", "merges"};
+      "signature_override", "pndiff", "merges", "names"};
   for (const auto &Entry : *Root) {
     if (Allowed.count(Entry.first.str()) == 0) {
       Error = "semantic config '" + Path.str() + "' has unknown key '" +
@@ -105,7 +105,8 @@ bool loadSemanticConfig(llvm::StringRef Path, SemanticConfig &Config,
       !readPathField(*Root, Path, "signature_override",
                      Config.SignatureOverride, Error) ||
       !readPathField(*Root, Path, "pndiff", Config.PNDiff, Error) ||
-      !readPathField(*Root, Path, "merges", Config.Merges, Error)) {
+      !readPathField(*Root, Path, "merges", Config.Merges, Error) ||
+      !readPathField(*Root, Path, "names", Config.Names, Error)) {
     return false;
   }
 
@@ -135,6 +136,9 @@ bool applySemanticConfig(const SemanticConfig &Config, notdec::Options &Opts,
   }
   if (!Config.PNDiff.empty()) {
     Opts.pndiffPolicy = Config.PNDiff;
+  }
+  if (!Config.Names.empty()) {
+    Opts.namesPath = Config.Names;
   }
 
   if (Config.Mode == "list") {

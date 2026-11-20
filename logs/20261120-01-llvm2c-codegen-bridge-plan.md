@@ -192,6 +192,53 @@ llvm2c 子模块提交：
   规范化版 32 行不同，后端字节回退 0 次（未规范化版 3 次）。
 - 20 行冒烟用例：声明与定义签名一致（`void *arg_2`），0 语法错误。
 
+### M3 类型与字段命名（第一版完成）
+
+binarysub 子模块提交：
+
+- `9e0a482` htype: support explicit decl and field names
+  - `TypedDecl`/`FieldDecl` 增加 `ExplicitName` 标记，自动名保持旧的 canonical
+    编号行为，显式名原样输出。
+  - `HTypeContext::renameDecl`：改名同时重排 `Decls` 的 key，拒绝空名、非本
+    context 的 decl、重名。
+  - `HTypeSnapshotFormatter` 对显式 decl/字段名原样输出。
+  - 新增 `test_decl_explicit_names`。
+
+NotDec 提交内容：
+
+- `include/notdec/TypeRecovery/NameBindings.h` +
+  `src/TypeRecovery/NameBindings.cpp`：
+  - `loadNameBindings`：names.json（`version` + `types[]`/`values[]`，
+    anchor 复用 `ValueSelector` 的 stable 文本，可选 `kind`/`type` 消歧；
+    字段名按字节 offset）。
+  - `applyTypeNames`：anchor -> ExtValuePtr -> `getDefaultValueType` -> 沿
+    指针/typedef/集合/递归引用走到最外层 Record/Union decl -> `renameDecl` +
+    字段改名。非法标识符、C 关键字、重名、offset 不存在、padding 字段都记
+    诊断并跳过；结果写 `names-applied.json`。
+  - `writeTypeCatalog`：导出每个 decl 的 kind/大小/字段（offset/size/type/
+    padding）和按 stable 排序的 anchor 候选（lower/upper 两侧都看）。
+- `MLsubRecovery::genASTTypes` 末尾应用类型名、导出目录；新增
+  `setNameBindingFiles`。`Options` 增加 `namesPath`/`emitTypeCatalog`/
+  `namesReportPath`，CLI 增加 `--names`/`--emit-type-catalog`/`--names-report`，
+  根语义配置增加 `names` 键。
+
+验证：
+
+- 20 行冒烟用例：catalog 4 个 decl；用 `main::%bb2.i0` 命名 `item` 后
+  `struct item { unsigned int key; char padding_79[4]; void *name;
+  struct item *next; }`，`--dump-htypes` 同步显示 `struct item`，报告 4 条
+  applied。
+- 冲突用例：改名为已存在的 `struct_83` 被拒绝并给出 error；未知 anchor 报
+  "anchor does not exist"；其余条目照常应用。
+- fortune：catalog 223 个 decl（172 struct / 51 union，61 个有 anchor）；
+  `@File_list` 命名 `filedesc` + offset 0/120 命名 `flags`/`next` 后，
+  `add_file(..., struct filedesc *head, struct filedesc *tail, ...)` 生效，
+  C 产物 0 语法错误。
+- `ctest -j 4`：51/53，两个既有失败不变。
+
+M3 剩余：结构等价的多个 decl（fortune 的 128 字节 FILEDESC 有多个副本）目前
+只命名 anchor 命中的那一个；`merge_identical` 作为可选开关还没有实现。
+
 M2 剩余待办：
 
 - `getFunctionType` 的 ABI 边界规则：IR 是 `ptr` 的参数/返回值不得打印成整数

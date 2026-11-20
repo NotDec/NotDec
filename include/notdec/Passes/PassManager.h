@@ -48,6 +48,9 @@ struct PipelineOptions {
   std::string PolyFuncs;
   bool PolyFuncsEnabled = false;
   std::string PNDiffPolicy;
+  std::string NamesPath;
+  std::string EmitTypeCatalog;
+  std::string NamesReportPath;
 };
 
 struct PassEnv {
@@ -81,6 +84,9 @@ struct PassEnv {
   std::string PolyFuncs;
   bool PolyFuncsEnabled = false;
   std::string PNDiffPolicy;
+  std::string NamesPath;
+  std::string EmitTypeCatalog;
+  std::string NamesReportPath;
   int TypeRecoveryLevel = 0;
   bool MergeStructPtrLoadStore = false;
 

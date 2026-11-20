@@ -1,0 +1,695 @@
+#include "notdec/TypeRecovery/NameBindings.h"
+
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/Instruction.h>
+#include <llvm/IR/Module.h>
+#include <llvm/ADT/StringExtras.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/FormatVariadic.h>
+#include <llvm/Support/JSON.h>
+#include <llvm/Support/MemoryBuffer.h>
+
+#include "binarysub/HType.h"
+#include "notdec-backends/Core/HTypeResult.h"
+#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec/TypeRecovery/mlsub/ValueSelector.h"
+
+using namespace notdec;
+
+namespace notdec::naming {
+namespace {
+
+// C11 关键字 + 常见 C23 关键字 + 不能被当作类型/变量名的基础 typedef 名。
+// 后端 ValueNamer 对关键字会退回 v_N，但 decl 名没有这层保护，非法标识符会
+// 直接破坏产物，所以在应用阶段就拦住。
+const std::set<std::string> &cKeywords() {
+  static const std::set<std::string> Keywords = {
+      "auto",     "break",    "case",     "char",   "const",    "continue",
+      "default",  "do",       "double",   "else",   "enum",     "extern",
+      "float",    "for",      "goto",     "if",     "inline",   "int",
+      "long",     "register", "restrict", "return", "short",    "signed",
+      "sizeof",   "static",   "struct",   "switch", "typedef",  "union",
+      "unsigned", "void",     "volatile", "while",  "_Alignas", "_Alignof",
+      "_Atomic",  "_Bool",    "_Complex", "_Generic", "_Imaginary",
+      "_Noreturn", "_Static_assert", "_Thread_local", "alignas", "alignof",
+      "bool",     "constexpr", "false",   "nullptr", "static_assert",
+      "thread_local", "true", "typeof",  "typeof_unqual", "_BitInt",
+  };
+  return Keywords;
+}
+
+llvm::StringRef selectorKindText(mlsub::ValueSelectorKind Kind) {
+  using mlsub::ValueSelectorKind;
+  switch (Kind) {
+  case ValueSelectorKind::LLVMValue:
+    return "llvm_value";
+  case ValueSelectorKind::ReturnValue:
+    return "return_value";
+  case ValueSelectorKind::UConstant:
+    return "uconstant";
+  case ValueSelectorKind::ConstantAddr:
+    return "constant_addr";
+  case ValueSelectorKind::StackObject:
+    return "stack_object";
+  case ValueSelectorKind::HeapObject:
+    return "heap_object";
+  }
+  return "llvm_value";
+}
+
+bool isValidCIdentifier(llvm::StringRef Name, std::string &Why) {
+  if (Name.empty()) {
+    Why = "name is empty";
+    return false;
+  }
+  const unsigned char First = static_cast<unsigned char>(Name.front());
+  if (!(std::isalpha(First) || First == '_')) {
+    Why = "name must start with a letter or underscore";
+    return false;
+  }
+  for (char Ch : Name) {
+    const unsigned char U = static_cast<unsigned char>(Ch);
+    if (!(std::isalnum(U) || U == '_')) {
+      Why = "name contains characters that are not valid in a C identifier";
+      return false;
+    }
+  }
+  if (cKeywords().count(Name.str()) != 0) {
+    Why = "name is a C keyword";
+    return false;
+  }
+  return true;
+}
+
+// anchor 索引：stable 文本 -> 候选 ExtValuePtr。
+//
+// 只索引"模块里已经存在的值"，即 LLVMValue（指令/参数/全局/函数）与
+// ReturnValue。UConstant/StackObject/HeapObject 是按需构造的分析中间值，
+// 没有稳定枚举，第一版不支持用它们做 anchor（诊断里会报未找到）。
+std::map<std::string, std::vector<ExtValuePtr>>
+buildAnchorIndex(const llvm::Module &M) {
+  std::map<std::string, std::vector<ExtValuePtr>> Index;
+  auto Add = [&Index](const ExtValuePtr &Value) {
+    std::string Stable = toStableString(Value);
+    Index[Stable].push_back(Value);
+  };
+  for (const llvm::GlobalVariable &GV : M.globals()) {
+    Add(ExtValuePtr(const_cast<llvm::GlobalVariable *>(&GV)));
+  }
+  for (const llvm::Function &F : M) {
+    Add(ExtValuePtr(const_cast<llvm::Function *>(&F)));
+    if (!F.getReturnType()->isVoidTy()) {
+      Add(ExtValuePtr(ReturnValue{.Func = const_cast<llvm::Function *>(&F)}));
+    }
+    for (const llvm::Argument &Arg : F.args()) {
+      Add(ExtValuePtr(const_cast<llvm::Argument *>(&Arg)));
+    }
+    for (const llvm::BasicBlock &BB : F) {
+      Add(ExtValuePtr(const_cast<llvm::BasicBlock *>(&BB)));
+      for (const llvm::Instruction &I : BB) {
+        Add(ExtValuePtr(const_cast<llvm::Instruction *>(&I)));
+      }
+    }
+  }
+  return Index;
+}
+
+// anchor 解析：文本 -> 唯一 ExtValuePtr。kind/type 用于消歧。
+bool resolveAnchor(const llvm::Module &M,
+                   const std::map<std::string, std::vector<ExtValuePtr>> &Index,
+                   llvm::StringRef Anchor,
+                   const std::optional<std::string> &WantKind,
+                   const std::optional<std::string> &WantType,
+                   ExtValuePtr &Out, std::string &Message) {
+  auto It = Index.find(Anchor.str());
+  if (It == Index.end()) {
+    Message = "anchor does not exist in the current module (function may not "
+              "be part of this run)";
+    return false;
+  }
+  std::vector<ExtValuePtr> Candidates;
+  for (const ExtValuePtr &Value : It->second) {
+    mlsub::ValueSelector Selector;
+    std::string SelError;
+    if (!mlsub::tryMakeValueSelector(Value, Selector, SelError)) {
+      continue;
+    }
+    if (WantKind && selectorKindText(Selector.kind) != *WantKind) {
+      continue;
+    }
+    if (WantType && Selector.type != *WantType) {
+      continue;
+    }
+    Candidates.push_back(Value);
+  }
+  if (Candidates.empty()) {
+    Message = "anchor matched a stable text but no selector with the requested "
+              "kind/type";
+    return false;
+  }
+  if (Candidates.size() > 1) {
+    Message = "anchor is ambiguous (" +
+              std::to_string(Candidates.size()) +
+              " values share this stable text); specify 'kind'/'type' to "
+              "disambiguate";
+    return false;
+  }
+  Out = Candidates.front();
+  return true;
+}
+
+// 沿指针/typedef/集合/递归引用走到最外层 Record/Union decl。
+ast::TypedDecl *outermostDecl(ast::HType *Type) {
+  std::set<const ast::HType *> Seen;
+  ast::HType *Cur = Type;
+  for (unsigned Step = 0; Cur != nullptr && Step < 64; ++Step) {
+    if (!Seen.insert(Cur).second) {
+      return nullptr;
+    }
+    if (Cur->isRecordType()) {
+      return Cur->getAsRecordDecl();
+    }
+    if (Cur->isUnionType()) {
+      return Cur->getAsUnionDecl();
+    }
+    if (Cur->isPointerType()) {
+      Cur = Cur->getPointeeType();
+      continue;
+    }
+    if (Cur->isDualPointerType()) {
+      auto *DPT = llvm::cast<ast::DualPointerType>(Cur);
+      auto *Load = DPT->getLoadType();
+      Cur = Load != nullptr ? Load : DPT->getStoreType();
+      continue;
+    }
+    if (Cur->isTypedefType()) {
+      Cur = Cur->getAsTypedefDecl()->getType();
+      continue;
+    }
+    if (Cur->isArrayType()) {
+      Cur = Cur->getArrayElementType();
+      continue;
+    }
+    if (Cur->isSetUnionType() || Cur->isSetInterType()) {
+      // 集合类型取第一个具体项（跳过类型变量）。这是和后端 lowerSetLikeType
+      // 一致的取舍：集合只是恢复结果的不确定表达。
+      ast::HType *Next = nullptr;
+      const std::vector<ast::HType *> &Terms =
+          Cur->isSetUnionType()
+              ? llvm::cast<ast::SetUnionType>(Cur)->getTypes()
+              : llvm::cast<ast::SetInterType>(Cur)->getTypes();
+      for (ast::HType *Term : Terms) {
+        if (Term == nullptr || llvm::isa<ast::TypeVariableType>(Term)) {
+          continue;
+        }
+        Next = Term;
+        break;
+      }
+      Cur = Next;
+      continue;
+    }
+    if (auto *RB = llvm::dyn_cast<ast::RecursiveBindingType>(Cur)) {
+      return RB->getBinder()->getAnchorDecl();
+    }
+    if (auto *RR = llvm::dyn_cast<ast::RecursiveRefType>(Cur)) {
+      return RR->getBinder()->getAnchorDecl();
+    }
+    return nullptr;
+  }
+  return nullptr;
+}
+
+std::vector<ast::FieldDecl *> declFields(ast::TypedDecl *Decl) {
+  std::vector<ast::FieldDecl *> Fields;
+  if (auto *RD = Decl->getAs<ast::RecordDecl>()) {
+    for (auto &Field : RD->getFields()) {
+      Fields.push_back(&Field);
+    }
+  } else if (auto *UD = Decl->getAs<ast::UnionDecl>()) {
+    for (auto &Field : UD->getMembers()) {
+      Fields.push_back(&Field);
+    }
+  }
+  return Fields;
+}
+
+std::string declKindName(ast::TypedDecl *Decl) {
+  switch (Decl->getKind()) {
+  case ast::TypedDecl::DK_Record:
+    return "struct";
+  case ast::TypedDecl::DK_Union:
+    return "union";
+  case ast::TypedDecl::DK_Typedef:
+    return "typedef";
+  }
+  return "unknown";
+}
+
+std::string describeOffsets(const std::vector<ast::FieldDecl *> &Fields) {
+  std::string Text;
+  for (const ast::FieldDecl *Field : Fields) {
+    if (!Text.empty()) {
+      Text += ", ";
+    }
+    Text += std::to_string(static_cast<long long>(Field->R.Start));
+  }
+  return Text;
+}
+
+} // namespace
+
+void ApplyReport::add(llvm::StringRef Level, llvm::StringRef Anchor,
+                      llvm::StringRef Message) {
+  Diagnostics.push_back(
+      Diagnostic{Level.str(), Anchor.str(), Message.str()});
+}
+
+void ApplyReport::applied(llvm::StringRef Kind, llvm::StringRef From,
+                          llvm::StringRef To) {
+  Applied.push_back(AppliedBinding{Kind.str(), From.str(), To.str()});
+}
+
+bool ApplyReport::hasErrors() const {
+  for (const Diagnostic &D : Diagnostics) {
+    if (D.Level == "error") {
+      return true;
+    }
+  }
+  return false;
+}
+
+void ApplyReport::printSummary(llvm::raw_ostream &OS) const {
+  OS << "Name bindings: " << Applied.size() << " applied, " << Diagnostics.size()
+     << " diagnostic(s)\n";
+  for (const Diagnostic &D : Diagnostics) {
+    OS << "  [" << D.Level << "] " << D.Anchor << ": " << D.Message << "\n";
+  }
+}
+
+bool ApplyReport::writeJSON(llvm::StringRef Path, std::string &Error) const {
+  llvm::json::Object Root;
+  Root["version"] = 1;
+
+  llvm::json::Object Summary;
+  Summary["applied"] = static_cast<int64_t>(Applied.size());
+  Summary["diagnostics"] = static_cast<int64_t>(Diagnostics.size());
+  Root["summary"] = std::move(Summary);
+
+  llvm::json::Array AppliedJSON;
+  for (const AppliedBinding &A : Applied) {
+    llvm::json::Object Obj;
+    Obj["kind"] = A.Kind;
+    Obj["from"] = A.From;
+    Obj["to"] = A.To;
+    AppliedJSON.push_back(std::move(Obj));
+  }
+  Root["applied"] = std::move(AppliedJSON);
+
+  llvm::json::Array DiagJSON;
+  for (const Diagnostic &D : Diagnostics) {
+    llvm::json::Object Obj;
+    Obj["level"] = D.Level;
+    Obj["anchor"] = D.Anchor;
+    Obj["message"] = D.Message;
+    DiagJSON.push_back(std::move(Obj));
+  }
+  Root["diagnostics"] = std::move(DiagJSON);
+
+  std::error_code EC;
+  llvm::raw_fd_ostream OS(Path, EC, llvm::sys::fs::OF_Text);
+  if (EC) {
+    Error = "cannot open names report '" + Path.str() + "': " + EC.message();
+    return false;
+  }
+  OS << llvm::formatv("{0:2}\n", llvm::json::Value(std::move(Root)));
+  OS.close();
+  if (OS.has_error()) {
+    Error = "failed to write names report '" + Path.str() + "'";
+    OS.clear_error();
+    return false;
+  }
+  return true;
+}
+
+bool loadNameBindings(llvm::StringRef Path, NameBindings &Out,
+                      std::string &Error) {
+  auto Buffer = llvm::MemoryBuffer::getFile(Path);
+  if (!Buffer) {
+    Error = "cannot read name bindings '" + Path.str() + "'";
+    return false;
+  }
+  auto Parsed = llvm::json::parse((*Buffer)->getBuffer());
+  if (!Parsed) {
+    Error = "name bindings '" + Path.str() + "' is not valid JSON: " +
+            llvm::toString(Parsed.takeError());
+    return false;
+  }
+  auto *Root = Parsed->getAsObject();
+  if (Root == nullptr) {
+    Error = "name bindings '" + Path.str() + "' must contain a JSON object";
+    return false;
+  }
+  static const std::set<std::string> Allowed = {"version", "types", "values"};
+  for (const auto &Entry : *Root) {
+    if (Allowed.count(Entry.first.str()) == 0) {
+      Error = "name bindings '" + Path.str() + "' has unknown key '" +
+              Entry.first.str() + "'";
+      return false;
+    }
+  }
+  auto Version = Root->getInteger("version");
+  if (!Version || *Version != 1) {
+    Error = "name bindings '" + Path.str() +
+            "' needs integer version 1";
+    return false;
+  }
+
+  NameBindings ParsedBindings;
+  auto ReadSelectorFields =
+      [&](const llvm::json::Object &Obj, std::string &Anchor,
+          std::optional<std::string> &Kind, std::optional<std::string> &Type,
+          const char *Where) -> bool {
+    auto AnchorText = Obj.getString("anchor");
+    if (!AnchorText) {
+      Error = std::string(Where) + " is missing string 'anchor'";
+      return false;
+    }
+    Anchor = AnchorText->str();
+    if (auto KindText = Obj.getString("kind")) {
+      Kind = KindText->str();
+    }
+    if (auto TypeText = Obj.getString("type")) {
+      Type = TypeText->str();
+    }
+    return true;
+  };
+
+  if (auto *Types = Root->getArray("types")) {
+    for (std::size_t I = 0; I < Types->size(); ++I) {
+      auto *Obj = (*Types)[I].getAsObject();
+      if (Obj == nullptr) {
+        Error = "name bindings types[" + std::to_string(I) +
+                "] must be an object";
+        return false;
+      }
+      TypeNameBinding Binding;
+      std::string Where = "types[" + std::to_string(I) + "]";
+      if (!ReadSelectorFields(*Obj, Binding.Anchor, Binding.Kind,
+                              Binding.Type, Where.c_str())) {
+        return false;
+      }
+      auto Name = Obj->getString("name");
+      if (!Name) {
+        Error = Where + " is missing string 'name'";
+        return false;
+      }
+      Binding.Name = Name->str();
+      if (auto *Fields = Obj->getObject("fields")) {
+        for (const auto &Field : *Fields) {
+          FieldNameBinding FB;
+          llvm::StringRef Key = Field.first;
+          if (Key.empty() || !std::all_of(Key.begin(), Key.end(),
+                                          [](char Ch) {
+                                            return Ch >= '0' && Ch <= '9';
+                                          })) {
+            Error = Where + " fields key '" + Key.str() +
+                    "' must be a non-negative byte offset";
+            return false;
+          }
+          int64_t Offset = 0;
+          if (!llvm::to_integer(Key, Offset)) {
+            Error = Where + " fields key '" + Key.str() + "' is out of range";
+            return false;
+          }
+          FB.Offset = Offset;
+          auto FieldName = Field.second.getAsString();
+          if (!FieldName) {
+            Error = Where + " fields['" + Key.str() + "'] must be a string";
+            return false;
+          }
+          FB.Name = FieldName->str();
+          Binding.Fields.push_back(std::move(FB));
+        }
+      }
+      ParsedBindings.Types.push_back(std::move(Binding));
+    }
+  }
+
+  if (auto *Values = Root->getArray("values")) {
+    for (std::size_t I = 0; I < Values->size(); ++I) {
+      auto *Obj = (*Values)[I].getAsObject();
+      if (Obj == nullptr) {
+        Error = "name bindings values[" + std::to_string(I) +
+                "] must be an object";
+        return false;
+      }
+      ValueNameBinding Binding;
+      std::string Where = "values[" + std::to_string(I) + "]";
+      if (!ReadSelectorFields(*Obj, Binding.Anchor, Binding.Kind,
+                              Binding.Type, Where.c_str())) {
+        return false;
+      }
+      auto Name = Obj->getString("name");
+      if (!Name) {
+        Error = Where + " is missing string 'name'";
+        return false;
+      }
+      Binding.Name = Name->str();
+      ParsedBindings.Values.push_back(std::move(Binding));
+    }
+  }
+
+  Out = std::move(ParsedBindings);
+  return true;
+}
+
+ApplyReport applyTypeNames(const NameBindings &Bindings, llvm::Module &M,
+                           notdec::llvm2c::HTypeResult &Result) {
+  ApplyReport Report;
+  if (Bindings.Types.empty()) {
+    return Report;
+  }
+  if (Result.HTCtx == nullptr) {
+    Report.add("error", "", "HType context is missing; cannot apply names");
+    return Report;
+  }
+  const auto Index = buildAnchorIndex(M);
+  // 记录已经用掉的 deck 名，报冲突时能说清楚被谁占了。
+  std::map<std::string, ast::TypedDecl *> NameOwners;
+
+  for (const TypeNameBinding &Binding : Bindings.Types) {
+    ExtValuePtr Value;
+    std::string Message;
+    if (!resolveAnchor(M, Index, Binding.Anchor, Binding.Kind, Binding.Type,
+                       Value, Message)) {
+      Report.add("error", Binding.Anchor, Message);
+      continue;
+    }
+    ast::HType *Type = Result.getDefaultValueType(Value);
+    if (Type == nullptr) {
+      Report.add("error", Binding.Anchor,
+                 "anchor has no recovered type in this run");
+      continue;
+    }
+    ast::TypedDecl *Decl = outermostDecl(Type);
+    if (Decl == nullptr) {
+      Report.add("error", Binding.Anchor,
+                 "anchor's recovered type does not reach a struct/union "
+                 "declaration");
+      continue;
+    }
+    if (!isValidCIdentifier(Binding.Name, Message)) {
+      Report.add("error", Binding.Anchor, Message);
+      continue;
+    }
+    auto OwnerIt = NameOwners.find(Binding.Name);
+    if (OwnerIt != NameOwners.end() && OwnerIt->second != Decl) {
+      Report.add("error", Binding.Anchor,
+                 "name '" + Binding.Name + "' is already used by another "
+                 "declaration in this file");
+      continue;
+    }
+    const std::string OldName = Decl->getName();
+    if (!Result.HTCtx->renameDecl(Decl, Binding.Name)) {
+      Report.add("error", Binding.Anchor,
+                 "cannot rename '" + OldName + "' to '" + Binding.Name +
+                     "' (name already used by another declaration)");
+      continue;
+    }
+    NameOwners[Binding.Name] = Decl;
+    Report.applied(declKindName(Decl), OldName, Binding.Name);
+
+    if (Binding.Fields.empty()) {
+      continue;
+    }
+    auto Fields = declFields(Decl);
+    for (const FieldNameBinding &FieldBinding : Binding.Fields) {
+      ast::FieldDecl *Target = nullptr;
+      for (ast::FieldDecl *Field : Fields) {
+        if (static_cast<int64_t>(Field->R.Start) == FieldBinding.Offset) {
+          Target = Field;
+          break;
+        }
+      }
+      if (Target == nullptr) {
+        Report.add("error", Binding.Anchor,
+                   "no field starts at byte offset " +
+                       std::to_string(FieldBinding.Offset) + " in '" +
+                       Binding.Name + "' (available: " +
+                       describeOffsets(Fields) + ")");
+        continue;
+      }
+      if (Target->isPadding) {
+        Report.add("warning", Binding.Anchor,
+                   "byte offset " + std::to_string(FieldBinding.Offset) +
+                       " is a padding field; name ignored");
+        continue;
+      }
+      if (!isValidCIdentifier(FieldBinding.Name, Message)) {
+        Report.add("error", Binding.Anchor, Message);
+        continue;
+      }
+      const std::string OldFieldName =
+          Target->Name.empty() ? std::string("<unnamed>") : Target->Name;
+      Target->Name = FieldBinding.Name;
+      Target->ExplicitName = true;
+      Report.applied("field",
+                     Binding.Name + "@" +
+                         std::to_string(FieldBinding.Offset),
+                     OldFieldName + " -> " + FieldBinding.Name);
+    }
+  }
+  return Report;
+}
+
+bool writeTypeCatalog(llvm::StringRef Path, llvm::Module &M,
+                      const notdec::llvm2c::HTypeResult &Result,
+                      std::string &Error) {
+  if (Result.HTCtx == nullptr) {
+    Error = "HType context is missing; cannot export a type catalog";
+    return false;
+  }
+  // 每个 decl 挑几个可见 anchor：值的最外层记录/联合 decl 等于它。
+  std::map<const ast::TypedDecl *, std::vector<std::string>> Anchors;
+  // 两侧都看：很多值的 default 侧是 top/bottom（未知），只在 lower 或 upper
+  // 一侧才带着具体的记录类型。只取 default 会让"有价值的类型没有 anchor"。
+  auto RecordAnchor = [&Anchors, &Result](const ExtValuePtr &Value) {
+    std::string Stable;
+    bool HaveStable = false;
+    for (bool Lower : {true, false}) {
+      ast::HType *Type = Result.getValueType(Value, Lower);
+      if (Type == nullptr) {
+        continue;
+      }
+      ast::TypedDecl *Decl = outermostDecl(Type);
+      if (Decl == nullptr) {
+        continue;
+      }
+      if (!HaveStable) {
+        Stable = toStableString(Value);
+        HaveStable = true;
+      }
+      auto &List = Anchors[Decl];
+      if (std::find(List.begin(), List.end(), Stable) == List.end()) {
+        List.push_back(Stable);
+      }
+    }
+  };
+  std::set<ExtValuePtr> Values;
+  for (const auto &Ent : Result.ValueTypesLower) {
+    Values.insert(Ent.first);
+  }
+  for (const auto &Ent : Result.ValueTypesUpper) {
+    Values.insert(Ent.first);
+  }
+  for (const ExtValuePtr &Value : Values) {
+    RecordAnchor(Value);
+  }
+
+  llvm::json::Array DeclsJSON;
+  std::size_t StructCount = 0;
+  std::size_t UnionCount = 0;
+  std::size_t Index = 0;
+  for (const auto &Ent : Result.HTCtx->getDecls()) {
+    ast::TypedDecl *Decl = Ent.second.get();
+    auto *RD = Decl->getAs<ast::RecordDecl>();
+    auto *UD = Decl->getAs<ast::UnionDecl>();
+    if (RD == nullptr && UD == nullptr) {
+      continue;
+    }
+    auto Range = ast::getRange(Decl);
+    llvm::json::Object Obj;
+    Obj["id"] = "t" + std::to_string(Index++);
+    Obj["kind"] = RD != nullptr ? "struct" : "union";
+    Obj["name"] = Decl->getName();
+    Obj["explicit"] = Decl->hasExplicitName();
+    Obj["size"] = static_cast<int64_t>(Range.Size);
+    llvm::json::Array FieldsJSON;
+    for (const ast::FieldDecl *Field : declFields(Decl)) {
+      llvm::json::Object FieldObj;
+      FieldObj["offset"] = static_cast<int64_t>(Field->R.Start);
+      FieldObj["size"] = static_cast<int64_t>(Field->R.Size);
+      FieldObj["type"] = Field->Type != nullptr
+                             ? Field->Type->getAsString()
+                             : std::string("<null>");
+      FieldObj["name"] = Field->Name;
+      FieldObj["explicit"] = Field->ExplicitName;
+      FieldObj["padding"] = Field->isPadding;
+      FieldsJSON.push_back(std::move(FieldObj));
+    }
+    Obj["fields"] = std::move(FieldsJSON);
+    llvm::json::Array AnchorJSON;
+    auto It = Anchors.find(Decl);
+    if (It != Anchors.end()) {
+      // 每个 decl 最多给 8 个候选，避免目录过大；已按 stable 排序保证稳定。
+      std::vector<std::string> Sorted = It->second;
+      std::sort(Sorted.begin(), Sorted.end());
+      for (std::size_t I = 0; I < Sorted.size() && I < 8; ++I) {
+        AnchorJSON.push_back(Sorted[I]);
+      }
+    }
+    Obj["anchors"] = std::move(AnchorJSON);
+    DeclsJSON.push_back(std::move(Obj));
+    if (RD != nullptr) {
+      StructCount++;
+    } else {
+      UnionCount++;
+    }
+  }
+
+  llvm::json::Object Root;
+  Root["version"] = 1;
+  llvm::json::Object Summary;
+  Summary["decls"] = static_cast<int64_t>(DeclsJSON.size());
+  Summary["structs"] = static_cast<int64_t>(StructCount);
+  Summary["unions"] = static_cast<int64_t>(UnionCount);
+  Summary["values"] = static_cast<int64_t>(Values.size());
+  Root["summary"] = std::move(Summary);
+  Root["decls"] = std::move(DeclsJSON);
+
+  std::error_code EC;
+  llvm::raw_fd_ostream OS(Path, EC, llvm::sys::fs::OF_Text);
+  if (EC) {
+    Error = "cannot open type catalog '" + Path.str() + "': " + EC.message();
+    return false;
+  }
+  OS << llvm::formatv("{0:2}\n", llvm::json::Value(std::move(Root)));
+  OS.close();
+  if (OS.has_error()) {
+    Error = "failed to write type catalog '" + Path.str() + "'";
+    OS.clear_error();
+    return false;
+  }
+  return true;
+}
+
+} // namespace notdec::naming

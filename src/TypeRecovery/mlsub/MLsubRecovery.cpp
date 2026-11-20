@@ -5,6 +5,8 @@
 #include "Passes/evm/support/PatternHelpers.h"
 #include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
 #include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
+
+#include "notdec/TypeRecovery/NameBindings.h"
 #include "Utils/CallGraphDotInfo.h"
 #include "binarysub/LogDir.h"
 #include "binarysub/binarysub-core.h"
@@ -2751,6 +2753,35 @@ void MLsubRecovery::genASTTypes(llvm::Module &M) {
   ResultVal->StorageType = Storage;
   ResultVal->StorageDecl = AG.AllSCCs.at(0).Generator->StorageDecl;
   normalizeHTypeResult(*ResultVal);
+  // 交互式命名：decl/field 名在 HType 物化阶段应用，dump 和所有后端看到同一份
+  // 名字；值名不在这里改（会破坏稳定 selector），由输出 pass 处理。
+  if (!NameBindingsFile.empty()) {
+    naming::NameBindings Bindings;
+    std::string LoadError;
+    if (!naming::loadNameBindings(NameBindingsFile, Bindings, LoadError)) {
+      // CLI 侧已经做过一次同样的校验，正常路径到不了这里；保留一条错误而不是
+      // 静默跳过，避免"以为命名生效了"。
+      llvm::errs() << "Error: " << LoadError << "\n";
+    } else {
+      auto Report = naming::applyTypeNames(Bindings, M, *ResultVal);
+      Report.printSummary(llvm::errs());
+      if (!NamesReportPath.empty()) {
+        std::string WriteError;
+        if (!Report.writeJSON(NamesReportPath, WriteError)) {
+          llvm::errs() << "Error: " << WriteError << "\n";
+        }
+      }
+    }
+  }
+  if (!EmitTypeCatalogPath.empty()) {
+    std::string CatalogError;
+    if (!naming::writeTypeCatalog(EmitTypeCatalogPath, M, *ResultVal,
+                                  CatalogError)) {
+      llvm::errs() << "Error: " << CatalogError << "\n";
+    } else {
+      std::cout << "Type catalog: " << EmitTypeCatalogPath << "\n";
+    }
+  }
   if (auto WorkDir = notdec::getWorkDirOpt()) {
     writeDebugEVMMarkerFacts(*WorkDir, M);
     writeDebugValueHTypes(*WorkDir, *ResultVal);

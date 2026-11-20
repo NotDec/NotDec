@@ -178,6 +178,7 @@ void PassEnv::prepareTypeRecoveryContext() {
   TR->setTypeRecoveryLevel(TypeRecoveryLevel);
   TR->setMergeStructPtrLoadStore(MergeStructPtrLoadStore);
   TR->setEmitMergeListPath(EmitMergeListPath);
+  TR->setNameBindingFiles(NamesPath, EmitTypeCatalog, NamesReportPath);
   TR->setSemanticInputFiles(SummaryOverride, SignatureOverride,
                             ExtraConstraints, PolyFuncs, PolyFuncsEnabled,
                             PNDiffPolicy);
@@ -217,6 +218,9 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   Pipeline.PolyFuncs = Opts.polyFuncs;
   Pipeline.PolyFuncsEnabled = Opts.polyFuncsEnabled;
   Pipeline.PNDiffPolicy = Opts.pndiffPolicy;
+  Pipeline.NamesPath = Opts.namesPath;
+  Pipeline.EmitTypeCatalog = Opts.emitTypeCatalog;
+  Pipeline.NamesReportPath = Opts.namesReportPath;
   if (!PE.build_passes(Pipeline, Error)) {
     return false;
   }
@@ -318,6 +322,9 @@ bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
   PolyFuncs = Opts.PolyFuncs;
   PolyFuncsEnabled = Opts.PolyFuncsEnabled;
   PNDiffPolicy = Opts.PNDiffPolicy;
+  NamesPath = Opts.NamesPath;
+  EmitTypeCatalog = Opts.EmitTypeCatalog;
+  NamesReportPath = Opts.NamesReportPath;
   TypeRecoveryLevel = Opts.Level;
   MergeStructPtrLoadStore = Opts.MergeStructPtrLoadStore;
   int level = Opts.Level;

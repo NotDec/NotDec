@@ -111,6 +111,11 @@ class MLsubRecovery {
   std::string EmitPostConstraintStateDir;
   std::string LoadPostConstraintStateDir;
   std::string EmitMergeListPath;
+  // 交互式命名输入/输出。NameBindingsFile 由根语义配置或 --names 指定；
+  // EmitTypeCatalogPath 导出 decl 目录；NamesReportPath 写应用结果。
+  std::string NameBindingsFile;
+  std::string EmitTypeCatalogPath;
+  std::string NamesReportPath;
   bool UseMergeList = false;
   bool NeedInstantiationKeys = false;
   std::string MergeListPath;
@@ -197,6 +202,12 @@ public:
     setPNDiffPolicyOverride(std::move(PNDiffPolicy));
   }
   void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
+  void setNameBindingFiles(std::string Bindings, std::string EmitCatalog,
+                           std::string Report) {
+    NameBindingsFile = std::move(Bindings);
+    EmitTypeCatalogPath = std::move(EmitCatalog);
+    NamesReportPath = std::move(Report);
+  }
   void setEmitMergeListPath(std::string Path) {
     EmitMergeListPath = std::move(Path);
   }

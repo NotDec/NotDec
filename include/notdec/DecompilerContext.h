@@ -32,6 +32,11 @@ struct Options {
   std::string polyFuncs;
   bool polyFuncsEnabled = false;
   std::string pndiffPolicy;
+  // 交互式命名：输入 names.json、导出的类型目录、应用结果报告。前两个属于
+  // 语义输入/产物，可以由根语义配置的 "names" 键指定。
+  std::string namesPath;
+  std::string emitTypeCatalog;
+  std::string namesReportPath;
   bool useMergeList = false;
   std::string mergeListPath;
   bool frozenTRInputIR = false;

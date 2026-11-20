@@ -21,6 +21,8 @@ struct SemanticConfig {
   std::string SignatureOverride;
   std::string PNDiff;
   std::string Merges;
+  // 交互式命名文件（结构体/成员名）。和 merges 一样按路径引用。
+  std::string Names;
 };
 
 // Parses and validates the root document.  Unknown top-level keys, a missing

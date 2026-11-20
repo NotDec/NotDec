@@ -29,6 +29,7 @@ add_library(notdec-typerecovery STATIC
 	# Memory-op cleanup the microsub2 pipeline runs before type recovery.
 	Passes/MemsetStoreFuser.cpp
 	TypeRecovery/LowTypeUtils.cpp
+	TypeRecovery/NameBindings.cpp
 	TypeRecovery/mlsub/HTypeDebug.cpp
 	TypeRecovery/mlsub/HTypeNormalize.cpp
 	TypeRecovery/mlsub/AllocatorBoundaryAnalysis.cpp
