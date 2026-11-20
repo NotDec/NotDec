@@ -163,7 +163,36 @@ llvm2c 的 `Commandlines.def` 注册，NotDec 侧不重复定义）。
   `clang -fsyntax-only` 0 error。
 - 20 行 `-O0` C 冒烟用例：改造前 20 个语法错误，改造后 0。
 
-M2 待办（从本轮实测中新增/细化）：
+### M2 布局协调（部分完成）
+
+llvm2c 子模块提交：
+
+- `3f0d894` fields: keep recovered layout when a field type's width disagrees
+  - `ClangTypeResult::fitFieldType`：字段类型的 clang 大小必须等于
+    `FieldDecl::R.Size`，否则退化成等宽整数/char[N] 并记录诊断；
+    `convertStruct`/`convertUnion` 全部走这一步；`ClangTypeResult` 增加诊断
+    指针，由 `decompileModule` 注入。
+- `b061571` abi: never print an IR pointer type as an integer at ABI boundaries
+  - `TypeBuilder::reconcileAbiType`/`getParamType`；`visitFunctionType`、
+    `createDecls` 的 ParmVarDecl、`SAFuncContext::visitArgs` 统一走这套规则；
+    定义侧复用声明的 ParmVarDecl（之前定义 FD 不设置 params，打印时越界读）。
+- `95bfca2` gep: canonicalize non-structural GEPs into i8 byte-offset form
+  - `CanonicalizeGEPPass`（`Utils.cpp`）：保留 struct/array 的可读形式，其余
+    折叠成 `gep i8` + i64 乘法；`Options::canonicalizeGEP` 默认开，
+    `--no-canonicalize-gep` 用于 A/B；在 SSA demote 之后、结构分析之前运行。
+  - 字节偏移兜底的指针算术显式转 `char*`（修复 `struct* + 8` 被当成 8 个
+    结构体步进的问题）。
+
+验证：
+
+- `cmake --build build --target all -j 8` 通过；`ctest -j 4` 仍是 51/53，两个
+  失败与基线一致。
+- SysY 99 case 仍产出 99 个 `.dec.c`，语法检查失败集合不变（4 个既有）。
+- fortune A/B（`--no-canonicalize-gep` 对比）：两版都 0 语法错误、4466 行；
+  规范化版 32 行不同，后端字节回退 0 次（未规范化版 3 次）。
+- 20 行冒烟用例：声明与定义签名一致（`void *arg_2`），0 语法错误。
+
+M2 剩余待办：
 
 - `getFunctionType` 的 ABI 边界规则：IR 是 `ptr` 的参数/返回值不得打印成整数
   （当前 `printf` 首参打印成 `long`）。
@@ -172,4 +201,7 @@ M2 待办（从本轮实测中新增/细化）：
   `void*` 字段落在 4 字节 range 上）。
 - `ClangTypeResult::tryHandlePtrAdd` 把索引当字节偏移处理，与 GEP 的结构化
   路径语义重叠，需要复核 `p + 8L` 这类结果是否应按字节解释。
-- 形式 C 的 `CanonicalizeGEPPass`（本模块当前只在后端做字节回退）。
+- 匿名 IR 结构体（`struct (unnamed)`）在字段位置需要内联定义，SysY 4 个用例的
+  既存语法错误属于这一类。
+- `ClangTypeResult::tryHandlePtrAdd` 的字节偏移语义与 GEP 结构化路径的重叠
+  需要单独复核（当前只修了 char* 转换）。
