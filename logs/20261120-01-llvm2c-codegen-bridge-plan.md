@@ -263,8 +263,36 @@ NotDec 提交内容：
   明确的 stale-anchor 诊断。
 - `ctest -j 4`：51/53，两个既有失败不变。
 
-M3 剩余：结构等价的多个 decl（fortune 的 128 字节 FILEDESC 有多个副本）目前
-只命名 anchor 命中的那一个；`merge_identical` 作为可选开关还没有实现。
+### M5 交互工具联动（第一版完成）
+
+工作区 `/sn640/notdec-interactive`（不在仓库内）：
+
+- `fortune/Makefile` 增加 `catalog` 和 `decompile` 两个目标：前者导出类型目录
+  并用新脚本 `scripts/type_catalog.py` 渲染紧凑文本视图；后者产出
+  `out/list.c`、`out/names-applied.json`、`out/llvm2c-diag.json`，并跑
+  `clang -fsyntax-only` 报 `syntax: ok/errors`。
+- `fortune/semantic.json` 增加 `names` 键，随目录带一个 `names.json` 示例。
+- `fortune/notes.md`、`README.md` 记录命名闭环、anchor 语义和已知限制。
+
+同时修掉一个被 `-g` 暴露的崩溃：`writeValueCTypes` 在 demote SSA 之后遍历
+`HTypeResult`，而结果里仍留着已被删除的 PHI/指令 → `toStableString` 解引用
+悬空指针（SIGSEGV）。现在 `decompileModule` 在 IR 变换前记录所有值、变换后
+`eraseValueTypesIf` 清掉"曾经在模块里、现在不在"的条目（lower/upper 都清），
+并记一条 note。
+
+验证：
+
+- `make catalog` / `make decompile` 在 fortune 上退出码 0：
+  `out/list.c` 160KB、`syntax: ok`、`llvm2c-diag.json` errors=0、
+  `names-applied.json` 6 条 applied（`struct filedesc` + `flags`/`next` +
+  `file_list`/`fortfile`/`fp`）。
+- `ctest -j 4`：51/53（两个既有失败）；SysY 99 case 全部产出。
+
+M3 剩余：结构等价的多个 decl 目前只命名 anchor 命中的那一个。catalog 现在用
+`layout_group`/`layout_twins` 标出重复布局（fortune 有 18 组，最大一组 28 个
+decl），命名时给一条 warning 说明同布局的其它 decl 保持生成名。真正的去重属于
+类型 lowering（TypeBuilder 的 requirement key 有意按身份建 decl），不在命名层做；
+原计划里的 `merge_identical` 开关因此没有实现，改为显式暴露重复。
 
 M2 剩余待办：
 

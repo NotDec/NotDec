@@ -254,6 +254,56 @@ std::string declKindName(ast::TypedDecl *Decl) {
   return "unknown";
 }
 
+// 结构签名：忽略 decl 身份，只看"形状"。用于在目录里标出布局完全相同的
+// 多个 decl（fortune 的 128 字节 FILEDESC 就有多份），命名时提示用户它们不会
+// 一起改名。
+std::string layoutSignature(ast::TypedDecl *Decl);
+
+std::string typeSignature(ast::HType *Type, std::set<const ast::HType *> &Seen) {
+  if (Type == nullptr) {
+    return "null";
+  }
+  if (!Seen.insert(Type).second) {
+    return "rec";
+  }
+  std::string Sig;
+  if (auto *IT = llvm::dyn_cast<ast::IntegerType>(Type)) {
+    Sig = std::string("i") + std::to_string(IT->getBitSize()) +
+          (IT->isSigned() ? "s" : "u");
+  } else if (Type->isPointerType()) {
+    Sig = "p(" + typeSignature(Type->getPointeeType(), Seen) + ")";
+  } else if (Type->isDualPointerType()) {
+    auto *DPT = llvm::cast<ast::DualPointerType>(Type);
+    Sig = "dp(" + typeSignature(DPT->getLoadType(), Seen) + "," +
+          typeSignature(DPT->getStoreType(), Seen) + ")";
+  } else if (Type->isRecordType()) {
+    Sig = "s(" + layoutSignature(Type->getAsRecordDecl()) + ")";
+  } else if (Type->isUnionType()) {
+    Sig = "u(" + layoutSignature(Type->getAsUnionDecl()) + ")";
+  } else if (Type->isArrayType()) {
+    Sig = "a(" + typeSignature(Type->getArrayElementType(), Seen) + ")";
+  } else if (Type->isTypedefType()) {
+    Sig = "td(" + typeSignature(Type->getAsTypedefDecl()->getType(), Seen) +
+          ")";
+  } else {
+    // top/bottom/浮点/函数/类型变量：用打印文本即可，形状差异足够区分。
+    Sig = Type->getAsString();
+  }
+  return Sig;
+}
+
+std::string layoutSignature(ast::TypedDecl *Decl) {
+  std::string Sig = declKindName(Decl) + "{";
+  for (ast::FieldDecl *Field : declFields(Decl)) {
+    std::set<const ast::HType *> Seen;
+    Sig += std::to_string(static_cast<long long>(Field->R.Start)) + ":" +
+           std::to_string(static_cast<long long>(Field->R.Size)) + ":" +
+           typeSignature(Field->Type, Seen) + ",";
+  }
+  Sig += "}";
+  return Sig;
+}
+
 std::string describeOffsets(const std::vector<ast::FieldDecl *> &Fields) {
   std::string Text;
   for (const ast::FieldDecl *Field : Fields) {
@@ -527,6 +577,24 @@ ApplyReport applyTypeNames(const NameBindings &Bindings, llvm::Module &M,
     }
     NameOwners[Binding.Name] = Decl;
     Report.applied(declKindName(Decl), OldName, Binding.Name);
+    // 同布局的其它 decl 不会跟着改名（它们各自是独立的 HType 身份）。把这件事
+    // 明确告诉用户，避免"我明明命名了，为什么产物里还有一个 struct_N"。
+    {
+      const std::string TargetSig = layoutSignature(Decl);
+      std::size_t Twins = 0;
+      for (const auto &Ent : Result.HTCtx->getDecls()) {
+        ast::TypedDecl *Other = Ent.second.get();
+        if (Other != Decl && layoutSignature(Other) == TargetSig) {
+          Twins++;
+        }
+      }
+      if (Twins != 0) {
+        Report.add("warning", Binding.Anchor,
+                   "layout is shared by " + std::to_string(Twins) +
+                       " other declaration(s) with the same fields; they keep "
+                       "their generated names");
+      }
+    }
 
     if (Binding.Fields.empty()) {
       continue;
@@ -775,6 +843,28 @@ bool writeTypeCatalog(llvm::StringRef Path, llvm::Module &M,
     RecordAnchor(Value);
   }
 
+  // 先算布局签名，给重复布局分组：L0/L1... 只出现在有重复的组上。
+  std::map<std::string, std::vector<ast::TypedDecl *>> BySignature;
+  for (const auto &Ent : Result.HTCtx->getDecls()) {
+    ast::TypedDecl *Decl = Ent.second.get();
+    if (Decl->getAs<ast::RecordDecl>() == nullptr &&
+        Decl->getAs<ast::UnionDecl>() == nullptr) {
+      continue;
+    }
+    BySignature[layoutSignature(Decl)].push_back(Decl);
+  }
+  std::map<const ast::TypedDecl *, std::string> LayoutGroups;
+  unsigned GroupIndex = 0;
+  for (const auto &Ent : BySignature) {
+    if (Ent.second.size() < 2) {
+      continue;
+    }
+    const std::string Group = "L" + std::to_string(GroupIndex++);
+    for (ast::TypedDecl *Decl : Ent.second) {
+      LayoutGroups[Decl] = Group;
+    }
+  }
+
   llvm::json::Array DeclsJSON;
   std::size_t StructCount = 0;
   std::size_t UnionCount = 0;
@@ -818,6 +908,12 @@ bool writeTypeCatalog(llvm::StringRef Path, llvm::Module &M,
       }
     }
     Obj["anchors"] = std::move(AnchorJSON);
+    auto GroupIt = LayoutGroups.find(Decl);
+    if (GroupIt != LayoutGroups.end()) {
+      Obj["layout_group"] = GroupIt->second;
+      Obj["layout_twins"] =
+          static_cast<int64_t>(BySignature[layoutSignature(Decl)].size() - 1);
+    }
     DeclsJSON.push_back(std::move(Obj));
     if (RD != nullptr) {
       StructCount++;
