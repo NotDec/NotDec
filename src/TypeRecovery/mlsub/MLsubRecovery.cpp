@@ -2767,7 +2767,8 @@ void MLsubRecovery::genASTTypes(llvm::Module &M) {
       Report.printSummary(llvm::errs());
       if (!NamesReportPath.empty()) {
         std::string WriteError;
-        if (!Report.writeJSON(NamesReportPath, WriteError)) {
+        // 用合并写：值名 pass 可能已经先写过同一个报告文件。
+        if (!naming::mergeReportJSON(NamesReportPath, Report, WriteError)) {
           llvm::errs() << "Error: " << WriteError << "\n";
         }
       }

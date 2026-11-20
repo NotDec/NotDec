@@ -106,6 +106,19 @@ bool loadNameBindings(llvm::StringRef Path, NameBindings &Out,
 ApplyReport applyTypeNames(const NameBindings &Bindings, llvm::Module &M,
                            notdec::llvm2c::HTypeResult &Result);
 
+// 把值/变量/函数名应用到 IR 名字上。
+//
+// 设计原因：值名不走 HTypeResult，因为 `toStableString` 依赖 IR 名字——在类型
+// 恢复阶段改名会让 merge list 的 selector、ValueTypes.txt 等既有产物失效。
+// 所以放在输出阶段、所有分析产物写完之后、demote SSA 之前：PHI 改名后
+// demote 生成的 alloca 会自然继承用户名字。
+ApplyReport applyValueNames(const NameBindings &Bindings, llvm::Module &M);
+
+// 把新报告合并进已有的 names-applied.json（类型名和值名分两处产生，但只暴露
+// 一个报告文件）。文件不存在时等同于新建。
+bool mergeReportJSON(llvm::StringRef Path, const ApplyReport &Report,
+                     std::string &Error);
+
 // 导出类型目录：每个 decl 的 kind/大小/字段/可见 anchor。用户照着 anchor 写
 // names.json，不需要手算 decl 编号或 offset。
 bool writeTypeCatalog(llvm::StringRef Path, llvm::Module &M,

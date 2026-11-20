@@ -571,6 +571,166 @@ ApplyReport applyTypeNames(const NameBindings &Bindings, llvm::Module &M,
   return Report;
 }
 
+ApplyReport applyValueNames(const NameBindings &Bindings, llvm::Module &M) {
+  ApplyReport Report;
+  if (Bindings.Values.empty()) {
+    return Report;
+  }
+  const auto Index = buildAnchorIndex(M);
+  // 模块作用域（函数名/全局名）与函数作用域分开查重。
+  std::set<std::string> ModuleNames;
+  for (const llvm::GlobalValue &GV : M.global_values()) {
+    if (GV.hasName()) {
+      ModuleNames.insert(GV.getName().str());
+    }
+  }
+  std::map<const llvm::Function *, std::set<std::string>> FunctionNames;
+  auto NamesInFunction = [&FunctionNames](const llvm::Function *F) -> std::set<std::string> & {
+    return FunctionNames[F];
+  };
+
+  for (const ValueNameBinding &Binding : Bindings.Values) {
+    ExtValuePtr Value;
+    std::string Message;
+    if (!resolveAnchor(M, Index, Binding.Anchor, Binding.Kind, Binding.Type,
+                       Value, Message)) {
+      Report.add("error", Binding.Anchor, Message);
+      continue;
+    }
+    auto *V = std::get_if<llvm::Value *>(&Value);
+    if (V == nullptr || *V == nullptr) {
+      Report.add("error", Binding.Anchor,
+                 "only llvm_value anchors can be renamed; other selector kinds "
+                 "are analysis-only values");
+      continue;
+    }
+    llvm::Value *Target = *V;
+    if (!isValidCIdentifier(Binding.Name, Message)) {
+      Report.add("error", Binding.Anchor, Message);
+      continue;
+    }
+    const std::string OldName =
+        Target->hasName() ? Target->getName().str() : std::string("<unnamed>");
+    auto *TargetFunc = llvm::dyn_cast<llvm::Function>(Target);
+    auto *TargetInst = llvm::dyn_cast<llvm::Instruction>(Target);
+    if (TargetFunc != nullptr || llvm::isa<llvm::GlobalValue>(Target)) {
+      if (Binding.Name != OldName && ModuleNames.count(Binding.Name) != 0) {
+        Report.add("error", Binding.Anchor,
+                   "name '" + Binding.Name +
+                       "' is already used by another global in this module");
+        continue;
+      }
+      if (OldName != "<unnamed>") {
+        ModuleNames.erase(OldName);
+      }
+      ModuleNames.insert(Binding.Name);
+    } else {
+      llvm::Function *Owner = nullptr;
+      if (TargetInst != nullptr) {
+        Owner = TargetInst->getFunction();
+      } else if (auto *Arg = llvm::dyn_cast<llvm::Argument>(Target)) {
+        Owner = Arg->getParent();
+      }
+      std::string FinalName = Binding.Name;
+      if (Owner != nullptr) {
+        auto &LocalNames = NamesInFunction(Owner);
+        if (Binding.Name != OldName && LocalNames.count(FinalName) != 0) {
+          // 同一函数内重名在 C 里非法；加后缀而不是整条丢弃。
+          unsigned Suffix = 2;
+          while (LocalNames.count(FinalName + "_" + std::to_string(Suffix)) !=
+                 0) {
+            ++Suffix;
+          }
+          const std::string Adjusted =
+              FinalName + "_" + std::to_string(Suffix);
+          Report.add("warning", Binding.Anchor,
+                     "name '" + FinalName +
+                         "' already used in function '" +
+                         (Owner->hasName() ? Owner->getName().str()
+                                           : std::string("<unnamed>")) +
+                         "'; using '" + Adjusted + "'");
+          FinalName = Adjusted;
+        }
+        if (OldName != "<unnamed>") {
+          LocalNames.erase(OldName);
+        }
+        LocalNames.insert(FinalName);
+      }
+      Target->setName(FinalName);
+      Report.applied("value", Binding.Anchor, OldName + " -> " + FinalName);
+      continue;
+    }
+    Target->setName(Binding.Name);
+    Report.applied("value", Binding.Anchor, OldName + " -> " + Binding.Name);
+  }
+  return Report;
+}
+
+bool mergeReportJSON(llvm::StringRef Path, const ApplyReport &Report,
+                     std::string &Error) {
+  llvm::json::Array AppliedJSON;
+  llvm::json::Array DiagJSON;
+  // 读回已有报告（类型名部分），失败时按"没有旧报告"处理，不覆盖错误。
+  if (llvm::sys::fs::exists(Path)) {
+    auto Buffer = llvm::MemoryBuffer::getFile(Path);
+    if (Buffer) {
+      auto Parsed = llvm::json::parse((*Buffer)->getBuffer());
+      if (Parsed) {
+        if (auto *Root = Parsed->getAsObject()) {
+          if (auto *Existing = Root->getArray("applied")) {
+            for (const auto &Item : *Existing) {
+              AppliedJSON.push_back(Item);
+            }
+          }
+          if (auto *Existing = Root->getArray("diagnostics")) {
+            for (const auto &Item : *Existing) {
+              DiagJSON.push_back(Item);
+            }
+          }
+        }
+      }
+    }
+  }
+  for (const ApplyReport::AppliedBinding &A : Report.Applied) {
+    llvm::json::Object Obj;
+    Obj["kind"] = A.Kind;
+    Obj["from"] = A.From;
+    Obj["to"] = A.To;
+    AppliedJSON.push_back(std::move(Obj));
+  }
+  for (const Diagnostic &D : Report.Diagnostics) {
+    llvm::json::Object Obj;
+    Obj["level"] = D.Level;
+    Obj["anchor"] = D.Anchor;
+    Obj["message"] = D.Message;
+    DiagJSON.push_back(std::move(Obj));
+  }
+
+  llvm::json::Object Root;
+  Root["version"] = 1;
+  llvm::json::Object Summary;
+  Summary["applied"] = static_cast<int64_t>(AppliedJSON.size());
+  Summary["diagnostics"] = static_cast<int64_t>(DiagJSON.size());
+  Root["summary"] = std::move(Summary);
+  Root["applied"] = std::move(AppliedJSON);
+  Root["diagnostics"] = std::move(DiagJSON);
+
+  std::error_code EC;
+  llvm::raw_fd_ostream OS(Path, EC, llvm::sys::fs::OF_Text);
+  if (EC) {
+    Error = "cannot open names report '" + Path.str() + "': " + EC.message();
+    return false;
+  }
+  OS << llvm::formatv("{0:2}\n", llvm::json::Value(std::move(Root)));
+  OS.close();
+  if (OS.has_error()) {
+    Error = "failed to write names report '" + Path.str() + "'";
+    OS.clear_error();
+    return false;
+  }
+  return true;
+}
+
 bool writeTypeCatalog(llvm::StringRef Path, llvm::Module &M,
                       const notdec::llvm2c::HTypeResult &Result,
                       std::string &Error) {

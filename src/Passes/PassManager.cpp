@@ -52,6 +52,7 @@
 #include "Passes/evm/support/MemoryBufferAnalysis.h"
 #include "Passes/PassManager.h"
 #include "Passes/UndoInstCombine.h"
+#include "Passes/SemanticNames.h"
 #include "Passes/output/DecodeOutput.h"
 #include "Passes/ReorderBlocks.h"
 #include "Passes/LinearAllocationRecovery.h"
@@ -230,6 +231,13 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   bool isC = getSuffix(OutFilePath) == ".c";
   bool isSolidity = getSuffix(OutFilePath) == ".sol";
   if (isC) {
+    // 值名必须在所有分析产物之后、llvm2c 之前应用（见 SemanticNames.h）。
+    // 先物化类型结果：类型/字段名要在改 IR 名字之前落地，否则类型 anchor 会
+    // 因为值名改变了稳定文本而解析不到。
+    if (!Opts.namesPath.empty()) {
+      PE.MPM.addPass(MaterializeHTypeResultPass(PE.TR.get()));
+      PE.MPM.addPass(ApplyValueNamesPass(Opts.namesPath, Opts.namesReportPath));
+    }
     PE.add_llvm2c(OutFilePath, llvm2cOpt, EffectiveLevel < 2);
   } else if (isSolidity) {
     if (EffectiveLevel < 2) {

@@ -17,6 +17,8 @@
 #include "Passes/PassManager.h"
 #include "Utils/WorkDir.h"
 #include "cli/InputLoader.h"
+#include <llvm/Support/FileSystem.h>
+
 #include "cli/Options.h"
 #include "cli/OptionsValidation.h"
 #include "cli/SemanticConfig.h"
@@ -96,6 +98,11 @@ int main(int argc, char *argv[]) {
   notdec::DecompilerContext Ctx(Driver.InputPath, Driver.Opts);
   if (auto RC = notdec::cli::loadInput(Ctx, Driver)) {
     return *RC;
+  }
+
+  // 命名报告一次运行一份：先删掉上一次的文件，避免 merge 写入时把旧条目带进来。
+  if (!Driver.Opts.namesReportPath.empty()) {
+    llvm::sys::fs::remove(Driver.Opts.namesReportPath);
   }
 
   auto &M = Ctx.getModule();

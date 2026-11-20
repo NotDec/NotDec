@@ -236,6 +236,33 @@ NotDec 提交内容：
   C 产物 0 语法错误。
 - `ctest -j 4`：51/53，两个既有失败不变。
 
+### M4 值/变量/函数命名（第一版完成）
+
+NotDec 提交内容：
+
+- `naming::applyValueNames`：anchor 解析后只接受 `llvm_value`（指令/参数/全局/
+  函数）；模块作用域与函数作用域分开查重，函数内重名加确定性后缀并告警；
+  非法标识符/C 关键字直接拒绝。改名用 `llvm::Value::setName`。
+- `naming::mergeReportJSON`：类型名和值名分两处产生但共用一个
+  `names-applied.json`，后写的一方读回再追加；`main.cpp` 每次运行前删除旧报告，
+  避免跨 run 累积。
+- `Passes/SemanticNames.h` + `src/Passes/SemanticNames.cpp`：
+  - `MaterializeHTypeResultPass` 提前物化 HTypeResult（类型名在改 IR 名字之前
+    落地）；
+  - `ApplyValueNamesPass` 在输出阶段、所有分析产物之后、llvm2c 之前改 IR 名字。
+  - `DecompileConfig::build_passes` 在 C 输出分支按 `namesPath` 依次加入。
+
+验证：
+
+- 冒烟用例：`main::%bb2.i0`→`node`、`push::arg2`→`label`、`struct_77`→`item`
+  同时生效；同一函数内两条 `v` 得到 `v`/`v_2` + warning；`--dump-htypes` 与
+  `.c` 名字一致；C 产物 0 语法错误。
+- fortune：`@File_list`→`file_list`（同时命名 `struct filedesc` + `flags`/
+  `next`）、`@Fortfile`→`fortfile`、`get_fort::%fp.0`→`fp`，产物出现
+  `struct filedesc *file_list`，0 语法错误；不存在的 `get_fort::arg0` 给出
+  明确的 stale-anchor 诊断。
+- `ctest -j 4`：51/53，两个既有失败不变。
+
 M3 剩余：结构等价的多个 decl（fortune 的 128 字节 FILEDESC 有多个副本）目前
 只命名 anchor 命中的那一个；`merge_identical` 作为可选开关还没有实现。
 
