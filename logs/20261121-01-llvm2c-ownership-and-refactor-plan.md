@@ -135,8 +135,22 @@
   `sailr-bench2-migration` 仍是既有失败。
 - fortune `make decompile`：退出码 0、`syntax: ok`、`llvm2c-diag` errors=0。
 
-### 仍然待做
+### 仍然待做（goal 的推进顺序）
 
-- P2 剩余：`StructuralAnalysis.{h,cpp}` 拆分（805 行头文件装 9 个类；3835 行、
-  73 个顶层函数）；`Utils.h` 里的 pass 定义挪到 `Passes.h`。
-- P3：`test/rellic` 无 runner；`CHANGELOG.md` 停在 2024-06；缺 LICENSE/ATTRIBUTION。
+1. **抽 GEP lowering**：把 `tryStructuralGEP`/`buildByteOffsetGEP`/
+   `TypeBuilder::{ptrAdd,tryGepZero}`/`handleGEP` 从 `StructuralAnalysis.cpp`
+   移到 `GEPLowering.cpp`，共享声明放新内部头 `GEPLowering.h`。
+   约束：`StructuralAnalysis.cpp` 里有 13 个 `static` 辅助函数和 2 个匿名
+   namespace，跨 TU 复用前必须先抽内部头承接，不能直接搬。
+2. **抽 TypeBuilder 成员**（10 个）到 `TypeBuilder.cpp`。
+3. **抽 ExprBuilder 成员**（9 个）到 `ExprBuilder.cpp`。
+4. **抽 CFGBuilder 成员**（15 个）到 `CFGBuilder.cpp`；剩下的驱动 +
+   `SAContext`/`SAFuncContext` 改名为 `CBackend.cpp`。
+5. `Utils.h` 里的 pass 定义挪到 `Passes.h`；`test/structuring/...` 单文件
+   16485 行按主题拆。
+6. P3：`test/rellic` 补 runner 或删除；`test/sysy` 只留一份入口；
+   `CHANGELOG.md` 改 ROADMAP 或删除；LICENSE/ATTRIBUTION 待 owner 决定。
+
+每一步的验收：`cmake --build build --target all -j 8`、`ctest -j 4`（基线是
+51/53，`structuring-smoke`、`sailr-bench2-migration` 为既有失败）、fortune
+`make decompile` 的 C 产物与改动前逐字节一致（纯移动不应改变输出）。
