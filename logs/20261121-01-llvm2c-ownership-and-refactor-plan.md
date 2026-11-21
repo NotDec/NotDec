@@ -163,6 +163,25 @@
 规模：C 后端最大文件从 3835 行降到 1910 行（`TypeManager.cpp`），其余大多在
 500–1500 行。
 
+### P2 收尾 + P3（llvm2c `3a60035` `0b4a1de` `4bd67d3` `2ddb2cd`）
+
+- `3a60035` `0b4a1de`：`Utils.h` 里的 4 个 IR pass 拆到 `Passes.h`，实现从
+  `Utils.cpp` 拆到 `Passes.cpp`。`Utils.cpp` 883 → 344 行，只剩小工具和表达式
+  构造；`Passes.cpp` 565 行。
+- `4bd67d3`：删除 `test/rellic`（304K、68 个文件，2024-04 一次性导入的第三方
+  语料，`decompile.sh` 里写死 clang-14 和已不存在的构建路径，无 runner、无文档
+  引用）；`CHANGELOG.md` 重写为 ROADMAP（原来 2024-06 之后未维护，且 TODO 与
+  Changelog 两节重复）。
+- `2ddb2cd`：`test/structuring/structuring_analysis_test.cpp`（16485 行、325 个
+  用例）拆成 `cases/` 下 12 个主题文件 + `structuring_analysis_test_helpers.h`
+  （57 个夹具，匿名命名空间）+ `structuring_analysis_test_main.cpp`（325 条声明
+  与保持原顺序的调用）。最大 3805 行，最小 97 行；测试二进制名不变。
+- `test/sysy` 复查后确认不是重复入口：`test/sysy/CMakeLists.txt` 只是把 Makefile
+  包成 ctest 用例，Makefile 仍是手工跑批入口，保留现状。
+
+验证：`structuring-analysis-test` 退出码 0；`ctest -j 4` 51/53；fortune C 产物
+md5 不变；SysY 99/99。
+
 ### 仍然待做（goal 的推进顺序）
 
 0. ~~抽 GEP lowering~~（完成，见上）~~抽 TypeBuilder/ExprBuilder/CFGBuilder~~（完成）。
