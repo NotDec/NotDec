@@ -107,4 +107,36 @@
 
 ## 实现日志
 
-（待追加）
+### P0 清理（llvm2c `564f4ca`）
+
+- 删除 `include/notdec-llvm2c/LoopGotoRewriter.h`（170 行，0 引用、无实现）和
+  `include/notdec-llvm2c/Interface/Range.h`（纯转发、0 引用）。
+- 仓库根 `ast.c` → `test/fixtures/dual_pointer_template.cpp`，文件头注明它是
+  `NOTDEC_LLVM2C_DUAL_PTR_TEMPLATE=1` 的手工样例、不在自动测试里。
+- `ASTPrinter/{Stmt,Type}Printer.cpp` 加来源说明（clang 打印机副本、存在本地改动）。
+
+### P1+P2 目录收敛与命名（llvm2c `6a3f713`，parent `7d0fbd4c`）
+
+- 真实定义搬到 `include/notdec-backends/Core/`（ExtValuePtr/ValueNamer/
+  StructManager/Utils/HType），`lib/notdec-llvm2c/Interface/*.cpp` 搬到 `lib/Core/`，
+  `lib/Core/CMakeLists.txt` 只编译本目录源码。
+- 旧路径 `include/notdec-llvm2c/Interface/*` 变成一行转发头（过渡层，注明删除条件）。
+- parent NotDec 的 10 处 include 改到新树。
+- 重命名：`StructuringContext`/`IStructuralAnalysis` → `StmtCFGPass`；
+  `StructuredGoto` → `StructuringDriver`；`Goto` → `GotoFallback`；
+  `notdec::llvm2c::ValueNamer` → `IdentifierNamer`（访问器
+  `getIdentifierNamer()`）。`lib/Structuring` 里的 `StructuredGoto`（goto 边记录）
+  保持原名，对应 angr `goto_manager.StructuredGoto`。
+
+验证（两次改动各自跑过）：
+
+- `cmake --build build --target all -j 8` 通过。
+- `ctest --test-dir build -j 4`：51/53；`structuring-smoke`、
+  `sailr-bench2-migration` 仍是既有失败。
+- fortune `make decompile`：退出码 0、`syntax: ok`、`llvm2c-diag` errors=0。
+
+### 仍然待做
+
+- P2 剩余：`StructuralAnalysis.{h,cpp}` 拆分（805 行头文件装 9 个类；3835 行、
+  73 个顶层函数）；`Utils.h` 里的 pass 定义挪到 `Passes.h`。
+- P3：`test/rellic` 无 runner；`CHANGELOG.md` 停在 2024-06；缺 LICENSE/ATTRIBUTION。
