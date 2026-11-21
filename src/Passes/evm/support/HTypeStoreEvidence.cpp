@@ -3,7 +3,7 @@
 
 #include "binarysub/HType.h"
 
-#include <notdec-llvm2c/Interface/ExtValuePtr.h>
+#include <notdec-backends/Core/ExtValuePtr.h>
 
 using namespace llvm;
 

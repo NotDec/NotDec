@@ -2,7 +2,7 @@
 #define _NOTDEC_MLSUB_EVM_STORE_EVIDENCE_H_
 
 #include "TypeRecovery/mlsub/Types.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 
 #include <map>
 #include <vector>

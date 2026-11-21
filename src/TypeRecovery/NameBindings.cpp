@@ -20,7 +20,7 @@
 
 #include "binarysub/HType.h"
 #include "notdec-backends/Core/HTypeResult.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 #include "notdec/TypeRecovery/mlsub/ValueSelector.h"
 
 using namespace notdec;

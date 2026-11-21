@@ -11,7 +11,7 @@
 #include "notdec/TypeRecovery/mlsub/ValueSelector.h"
 
 #include "binarysub/SimpleTypeSnapshot.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 
 #include <llvm/ADT/DenseSet.h>
 #include <llvm/ADT/SmallString.h>

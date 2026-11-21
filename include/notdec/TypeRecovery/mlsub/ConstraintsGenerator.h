@@ -53,7 +53,7 @@
 #include "binarysub/PNDiff.h"
 #include "binarysub/binarysub-core.h"
 #include "notdec-backends/Core/HTypeResult.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 #include "notdec-llvm2c/Interface/ValueNamer.h"
 
 namespace notdec::mlsub {

@@ -2,7 +2,7 @@
 #define _NOTDEC_PASSES_EVM_SOLIDITY_PATTERN_UTILS_H_
 
 #include "Passes/evm/Passes.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 
 #include <llvm/ADT/APInt.h>
 #include <llvm/ADT/SmallPtrSet.h>

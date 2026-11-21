@@ -2,7 +2,7 @@
 #define _NOTDEC_MLSUB_MERGEPOLICYEVAL_H_
 
 #include "binarysub/binarysub-core.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/StringRef.h>

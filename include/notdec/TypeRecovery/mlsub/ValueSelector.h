@@ -14,7 +14,7 @@
 
 #include <llvm/ADT/ArrayRef.h>
 
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 
 namespace llvm {
 class Module;

@@ -38,7 +38,7 @@
 #include "TypeRecovery/mlsub/PolymorphicPositions.h"
 #include "TypeRecovery/mlsub/Types.h"
 #include "binarysub/binarysub-core.h"
-#include "notdec-llvm2c/Interface/ExtValuePtr.h"
+#include "notdec-backends/Core/ExtValuePtr.h"
 
 namespace notdec::mlsub {
 
