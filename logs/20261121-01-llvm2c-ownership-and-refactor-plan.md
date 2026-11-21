@@ -135,8 +135,37 @@
   `sailr-bench2-migration` 仍是既有失败。
 - fortune `make decompile`：退出码 0、`syntax: ok`、`llvm2c-diag` errors=0。
 
+### P2 拆分完成（llvm2c `8ddeb43` `7e59196` `90e8151` `a87935a` `7729cb5` `445b6c8` `2480425`）
+
+`StructuralAnalysis.cpp` 3835 行 → 删除，按职责分成 7 个编译单元，每一步单独提交并
+跑同一组验证：
+
+| 提交 | 新文件 | 内容 |
+| --- | --- | --- |
+| `8ddeb43` | `GEPLowering.cpp` | `tryStructuralGEP`/`buildByteOffsetGEP`/`ptrAdd`/`tryGepZero`/`handleGEP` |
+| `7e59196` | `TypeBuilder.cpp` | IR/恢复类型/ABI → clang 类型 |
+| `90e8151` | `ExprBuilder.cpp` | 表达式构建 + 零值兜底；顺带删除死代码 `handleLLVMCast` |
+| `a87935a` | `CFGBuilder.cpp` | 15 个 instruction visitor + `LoadExprCreater`；新增 `CBackendHelpers.h` |
+| `7729cb5` | `ExprLowering.cpp` | cast/比较/二元运算的自由函数 |
+| `445b6c8` | `CBackend.cpp`/`CBackendHelpers.cpp` | `demoteSSAFixHT`、过期类型修剪、`decompileModule`、共享小工具 |
+| `2480425` | `SAContext.cpp`/`SAFuncContext.cpp`/`IdentifierNamer.cpp` | 模块级上下文、每函数状态、命名器 |
+
+过程中修掉的两个隐患：
+
+- `getNewIdentifierInfo` 模板定义原来只在 `StructuralAnalysis.cpp` 里，靠"别的 TU
+  引用同一 mangled 符号"才能链接；现在定义在 `StructuralAnalysis.h`。
+- `sharedValueName` 被两个新 TU 共用，移入 `CBackendHelpers`。
+
+验收（每个提交后都跑）：fortune `make decompile` 的 C 产物 md5 始终是
+`c905746ca818e0a59010e0dd37189870`，与拆分前逐字节一致；`ctest -j 4` 51/53
+（两个既有失败不变）。
+
+规模：C 后端最大文件从 3835 行降到 1910 行（`TypeManager.cpp`），其余大多在
+500–1500 行。
+
 ### 仍然待做（goal 的推进顺序）
 
+0. ~~抽 GEP lowering~~（完成，见上）~~抽 TypeBuilder/ExprBuilder/CFGBuilder~~（完成）。
 1. **抽 GEP lowering**：把 `tryStructuralGEP`/`buildByteOffsetGEP`/
    `TypeBuilder::{ptrAdd,tryGepZero}`/`handleGEP` 从 `StructuralAnalysis.cpp`
    移到 `GEPLowering.cpp`，共享声明放新内部头 `GEPLowering.h`。
