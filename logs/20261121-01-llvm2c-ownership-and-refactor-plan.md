@@ -182,22 +182,27 @@
 验证：`structuring-analysis-test` 退出码 0；`ctest -j 4` 51/53；fortune C 产物
 md5 不变；SysY 99/99。
 
-### 仍然待做（goal 的推进顺序）
+### 计划执行情况
 
-0. ~~抽 GEP lowering~~（完成，见上）~~抽 TypeBuilder/ExprBuilder/CFGBuilder~~（完成）。
-1. **抽 GEP lowering**：把 `tryStructuralGEP`/`buildByteOffsetGEP`/
-   `TypeBuilder::{ptrAdd,tryGepZero}`/`handleGEP` 从 `StructuralAnalysis.cpp`
-   移到 `GEPLowering.cpp`，共享声明放新内部头 `GEPLowering.h`。
-   约束：`StructuralAnalysis.cpp` 里有 13 个 `static` 辅助函数和 2 个匿名
-   namespace，跨 TU 复用前必须先抽内部头承接，不能直接搬。
-2. **抽 TypeBuilder 成员**（10 个）到 `TypeBuilder.cpp`。
-3. **抽 ExprBuilder 成员**（9 个）到 `ExprBuilder.cpp`。
-4. **抽 CFGBuilder 成员**（15 个）到 `CFGBuilder.cpp`；剩下的驱动 +
-   `SAContext`/`SAFuncContext` 改名为 `CBackend.cpp`。
-5. `Utils.h` 里的 pass 定义挪到 `Passes.h`；`test/structuring/...` 单文件
-   16485 行按主题拆。
-6. P3：`test/rellic` 补 runner 或删除；`test/sysy` 只留一份入口；
-   `CHANGELOG.md` 改 ROADMAP 或删除；LICENSE/ATTRIBUTION 待 owner 决定。
+1. ~~抽 GEP lowering~~ → `GEPLowering.cpp`（`8ddeb43`）。
+2. ~~抽 TypeBuilder~~ → `TypeBuilder.cpp`（`7e59196`）。
+3. ~~抽 ExprBuilder~~ → `ExprBuilder.cpp`（`90e8151`）。
+4. ~~抽 CFGBuilder~~ → `CFGBuilder.cpp` + `CBackendHelpers.h`（`a87935a`）；
+   表达式层自由函数 → `ExprLowering.cpp`（`7729cb5`）；驱动 → `CBackend.cpp`
+   （`445b6c8`）；`SAContext`/`SAFuncContext`/`IdentifierNamer` 各自成文件
+   （`2480425`）。
+5. ~~`Utils.h` 的 pass 定义 → `Passes.h`（`3a60035`）与 `Passes.cpp`（`0b4a1de`）；
+   structuring 测试单文件拆分（`2ddb2cd`）~~。
+6. P3：~~删除 `test/rellic`~~、~~`CHANGELOG.md` 改 ROADMAP~~（`4bd67d3`）；
+   `test/sysy` 复查后确认 Makefile 与 ctest 不是重复入口，保留。
+
+仍未做（需要 owner 或后续单独立项）：
+
+- LICENSE / ATTRIBUTION：需要选定许可证；`ASTPrinter` 里的 clang 副本已经补了
+  来源说明，但仓库整体还没有 LICENSE 文件。
+- 可选的进一步拆分：`TypeManager.cpp`（1910 行）、`StructuringDriver.cpp`
+  （1484 行）、`CFGBuilder.cpp`（867 行）目前仍在 500–2000 行区间，没有再拆的
+  紧迫性。
 
 每一步的验收：`cmake --build build --target all -j 8`、`ctest -j 4`（基线是
 51/53，`structuring-smoke`、`sailr-bench2-migration` 为既有失败）、fortune
