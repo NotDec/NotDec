@@ -124,3 +124,14 @@
 - 小样例 `10_BottomUp1.ll` 四件套与 `/tmp/base-case` 逐字节一致。
 - fortune（list 模式）四件套与 `/tmp/split-baseline` 逐字节一致。
 - `ctest -j 16` 51/53（`structuring-smoke`、`sailr-bench2-migration` 既有失败）。
+
+### 第 2 步：MLsubSupport.cpp → MLsubSemanticInputs.cpp
+
+- 先按"顶层定义 + 标识符引用"建了依赖图，确认 `setPolyFuncsOverride` 起、
+  `applyExtraConstraintSubtypeActions` 止的整段是**依赖闭合**的（策略文件全局、
+  多态/PNDiff 策略加载、JSON 路径工具、target selector 解析、覆盖应用）。
+- 这一段（2177 行）移到 `src/TypeRecovery/mlsub/MLsubSemanticInputs.cpp`，
+  含文件内匿名命名空间的策略全局；新 TU 复用原 include 前导。
+- `MLsubSupport.cpp` 3819 → 1642 行；`src/CMakeLists.txt` 增加新文件。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
