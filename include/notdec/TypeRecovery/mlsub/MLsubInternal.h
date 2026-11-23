@@ -41,6 +41,13 @@
 #include "notdec-backends/Core/ExtValuePtr.h"
 
 namespace notdec::mlsub {
+
+// 事件日志/合并策略共用的小工具：从 ExtValuePtr 取所属函数、事件 owner 名字、
+// 判断外部值是否是带类型的指针。定义在 ConstraintsGeneratorSupport.cpp。
+llvm::Function *getFunctionFromLLVMValue(llvm::Value *Value);
+llvm::Function *extValueFunctionFree(const ExtValuePtr &Val);
+std::string resolveEventOwner(const binarysub::SimpleType &Ty);
+bool hasTypedPointerExternalValue(const ExtValuePtr &Val);
 // 稳定标签渲染：把 ExtValuePtr 渲染成值标签（可选缓存）；报告写出和 trace
 // 入口共用，定义在 MLsubReports.cpp。
 std::string formatExtValueMappingLabel(ExtValuePtr Value,

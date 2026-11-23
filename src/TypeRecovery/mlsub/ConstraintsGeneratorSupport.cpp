@@ -69,6 +69,66 @@ using namespace llvm;
 #include "ConstraintsGeneratorInternal.h"
 
 namespace notdec::mlsub {
+
+llvm::Function *getFunctionFromLLVMValue(llvm::Value *Value) {
+  if (auto *Inst = llvm::dyn_cast_or_null<llvm::Instruction>(Value)) {
+    return Inst->getFunction();
+  }
+  if (auto *Arg = llvm::dyn_cast_or_null<llvm::Argument>(Value)) {
+    return Arg->getParent();
+  }
+  if (auto *BB = llvm::dyn_cast_or_null<llvm::BasicBlock>(Value)) {
+    return BB->getParent();
+  }
+  return nullptr;
+}
+
+llvm::Function *extValueFunctionFree(const ExtValuePtr &Val) {
+  if (auto *V = std::get_if<llvm::Value *>(&Val)) {
+    return getFunctionFromLLVMValue(*V);
+  }
+  if (auto *Ret = std::get_if<ReturnValue>(&Val)) {
+    return Ret->Func;
+  }
+  if (auto *C = std::get_if<UConstant>(&Val)) {
+    return getFunctionFromLLVMValue(C->User);
+  }
+  if (auto *Stack = std::get_if<StackObject>(&Val)) {
+    return Stack->Allocator != nullptr ? Stack->Allocator->getFunction()
+                                       : nullptr;
+  }
+  return nullptr;
+}
+
+// Owner name for the event log's func= filter: the variable's external handle
+// carries the IR value, so this does not need a generator instance.
+std::string resolveEventOwner(const SimpleType &Ty) {
+  auto Root = binarysub::resolve_variable(Ty);
+  auto *Var = Root ? Root->getAsVariableState() : nullptr;
+  if (Var == nullptr || Var->externalHandle == nullptr) {
+    return {};
+  }
+  const auto &Val = *static_cast<const ExtValuePtr *>(Var->externalHandle);
+  if (auto *Function = extValueFunctionFree(Val)) {
+    return Function->getName().str();
+  }
+  return {};
+}
+
+bool hasTypedPointerExternalValue(const ExtValuePtr &Val) {
+  llvm::Type *Ty = nullptr;
+  if (auto *V = std::get_if<llvm::Value *>(&Val)) {
+    Ty = *V == nullptr ? nullptr : (*V)->getType();
+  } else if (auto *Ret = std::get_if<ReturnValue>(&Val)) {
+    Ty = Ret->Func == nullptr ? nullptr : Ret->Func->getReturnType();
+  } else if (auto *Stack = std::get_if<StackObject>(&Val)) {
+    Ty = Stack->Allocator == nullptr ? nullptr : Stack->Allocator->getType();
+  } else if (auto *Heap = std::get_if<HeapObject>(&Val)) {
+    Ty = Heap->Allocator == nullptr ? nullptr : Heap->Allocator->getType();
+  }
+  return Ty != nullptr && (Ty->isPointerTy() || Ty->isFunctionTy());
+}
+
 namespace cg_detail {
 
 MergeAuditMode parseMergeAuditMode() {

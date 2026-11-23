@@ -184,3 +184,17 @@ Phase 1 结果：`MLsubSupport.cpp` 4048 行 → 拆成
 - `ConstraintsGenerator.cpp` 2920 → 2660 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 7 步：共享 static 提升 + 字段合并策略拆分
+
+- 发现 `ConstraintsGenerator.cpp` 里 4 个 `static` 辅助（`getFunctionFromLLVMValue`、
+  `extValueFunctionFree`、`resolveEventOwner`、`hasTypedPointerExternalValue`）
+  被核心（`configureConstraintContext`）和合并策略共用。先提升为普通函数、
+  声明进 `MLsubInternal.h`、定义挪到已有的 `ConstraintsGeneratorSupport.cpp`
+  （该文件本来就是"generator 与 merge-policy TU 共享"的定位）。
+- `hasStructPointerEvidenceInBound` 起、`hasPointerLikeEvidence` 止（852 行）
+  移到 `ConstraintsGeneratorFieldMerge.cpp`：字段切片收集、跨函数/同函数指针证据、
+  field-followup 合并、two-round 延迟合并、布局重叠诊断。
+- `ConstraintsGenerator.cpp` 2660 → 1748 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
