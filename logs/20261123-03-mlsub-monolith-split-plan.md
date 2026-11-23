@@ -341,3 +341,12 @@ emitTRInput/genASTTypes/solveAndLowerTypes）。
 - `MLsubSemanticInputs.cpp` 2264 → 1885 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 20 步：策略文件加载 → MLsubPolicyConfig.cpp
+
+- 策略开关（`gPolyFuncsOverride*`/`gPNDiffOverride*` 全局、两个 setter、
+  `polyPolicyFileEnabled`）和两个加载器（`loadPolyPolicyConfig`、
+  `loadPNDiffPolicyConfig`）是同一份状态，整块移到 `MLsubPolicyConfig.cpp`。
+- `MLsubSemanticInputs.cpp` 1885 → 1533 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
