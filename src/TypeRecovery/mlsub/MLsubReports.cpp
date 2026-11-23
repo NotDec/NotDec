@@ -76,6 +76,10 @@ using namespace llvm;
 
 namespace notdec::mlsub {
 
+// 类型恢复的报告写出：DebugInfoValueTypes、VarOrigins、call-slot 合并决策、
+// local-subtype 统计、PNDiff 警告与标注 IR，以及它们共用的文本格式化。
+// 原 MLsubSupport.cpp 的前半部分（拆分见 logs/20261123-03 计划）。
+
 
 bool diagEnabled(llvm::StringRef Name) {
   return binarysub::diag_enabled(Name.str().c_str());
