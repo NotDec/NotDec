@@ -41,6 +41,7 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/MLsubSemanticInputs.cpp
 	TypeRecovery/mlsub/MLsubTiming.cpp
 	TypeRecovery/mlsub/ConstraintsGenerator.cpp
+	TypeRecovery/mlsub/ConstraintsGeneratorMergeList.cpp
 	TypeRecovery/mlsub/ConstraintsGeneratorMerge.cpp
 	TypeRecovery/mlsub/ConstraintsGeneratorSupport.cpp
 	TypeRecovery/mlsub/MLsubRecovery.cpp

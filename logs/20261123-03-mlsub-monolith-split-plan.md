@@ -159,3 +159,18 @@
 Phase 1 结果：`MLsubSupport.cpp` 4048 行 → 拆成
 `MLsubTiming.cpp`(253) + `MLsubSemanticInputs.cpp`(2264) + `MLsubIRHelpers.cpp`(759)
 + `MLsubReports.cpp`(968)。
+
+## Phase 2：ConstraintsGenerator.cpp（3362 行）
+
+### 第 5 步：Merge list 与合并日志 → ConstraintsGeneratorMergeList.cpp
+
+- 关键发现：这个文件里除了 `instantiationProvenance()`，其余全是
+  `ConstraintsGenerator` 的**成员函数定义**。成员函数可以自由分 TU（类声明在
+  头里），所以不像 Phase 1 那样需要依赖闭包分析，只需要注意 5 个 `static`
+  文件级辅助（`resolveEventOwner`、`getFunctionFromLLVMValue`、
+  `extValueFunctionFree`、`hasTypedPointerExternalValue`）。
+- `addMergeNode` 起、`validateInstantiatedMerges` 止（442 行）移到
+  `ConstraintsGeneratorMergeList.cpp`：等价类导出、前置合并、实例化副本晚合并、
+  journal 事务。这一段不依赖那四个 static。
+
+验证：小样例与 fortune 四件套逐字节一致；构建通过。
