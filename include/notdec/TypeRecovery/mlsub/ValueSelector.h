@@ -70,6 +70,19 @@ bool tryResolveValueSelectors(const llvm::Module &module,
                               std::vector<ExtValuePtr> &resolved,
                               std::string &Error);
 
+// 宽松解析：只按 (kind, stable) 匹配，`type` 只作为一致性检查。
+//
+// 用途是跨"结构相同但类型名不同"的两份 IR：例如 debug IR 和去掉 debug、
+// 匿名化聚合类型名后的黑盒 IR。`stable` 来自 IR 结构（全局名、函数名 +
+// 指令序号/名字），不含元数据 id，所以这种场景下是稳定的。
+//
+// `TypeMismatches` 收集 type 文本不一致的 stable 串，调用方决定是告警还是
+// 忽略；解析不到或出现歧义仍然返回 false 并设置 Error。
+bool tryResolveValueSelectorsByStableKey(
+    const llvm::Module &module, llvm::ArrayRef<ValueSelector> selectors,
+    std::vector<ExtValuePtr> &resolved, std::vector<std::string> &TypeMismatches,
+    std::string &Error);
+
 } // namespace notdec::mlsub
 
 #endif

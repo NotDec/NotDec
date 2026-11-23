@@ -36,6 +36,7 @@ struct PipelineOptions {
   bool FrozenTRInputIR = false;
   std::string HTypeDumpPath;
   std::string MergeEvalDir;
+  std::string MergeEvalOracle;
   bool MergeStructPtrLoadStore = true;
   std::string EmitPostConstraintState;
   std::string LoadPostConstraintState;
@@ -73,6 +74,7 @@ struct PassEnv {
 
   std::shared_ptr<mlsub::MLsubRecovery> TR;
   std::string MergeEvalDir;
+  std::string MergeEvalOracle;
   std::string EmitPostConstraintState;
   std::string LoadPostConstraintState;
   std::string EmitMergeListPath;

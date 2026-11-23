@@ -102,37 +102,20 @@ bool sameExtValue(const ExtValuePtr &left, const ExtValuePtr &right) {
   return !(left < right) && !(right < left);
 }
 
-bool tryResolveValueSelectors(const llvm::Module &module,
-                              llvm::ArrayRef<ValueSelector> selectors,
-                              std::vector<ExtValuePtr> &resolved,
-                              std::string &Error) {
-  struct Candidate {
-    std::optional<ExtValuePtr> value;
-    bool collision = false;
-  };
-  std::map<ValueSelector, Candidate> candidates;
-  for (const auto &selector : selectors) {
-    candidates.emplace(selector, Candidate{});
-  }
+namespace {
 
-  std::string SelectorError;
-  auto add = [&](const ExtValuePtr &value) {
-    ValueSelector selector;
-    if (!tryMakeValueSelector(value, selector, SelectorError)) {
-      return true;
-    }
-    auto found = candidates.find(selector);
-    if (found == candidates.end()) {
-      return true;
-    }
-    if (!found->second.value) {
-      found->second.value = value;
-    } else if (!sameExtValue(*found->second.value, value)) {
-      found->second.collision = true;
-    }
-    return true;
-  };
+// One candidate slot per requested selector; both resolvers share this shape.
+struct SelectorCandidate {
+  std::optional<ExtValuePtr> Value;
+  bool Collision = false;
+};
 
+// Walk every place a selector can be built from and hand each candidate to
+// `add`.  `NeedsGlobalConstantScan` additionally walks global initializer DAGs,
+// which is expensive and only needed when a constant selector is still missing.
+bool scanSelectableValues(const llvm::Module &module,
+                          const std::function<bool(const ExtValuePtr &)> &add,
+                          bool NeedsGlobalConstantScan, std::string &Error) {
   // UConstant selectors include their immediate use site. Some of those users
   // are ConstantExpr/aggregate constants rather than instructions, so walk the
   // reachable constant DAG as well as instruction operands. Constants are
@@ -187,12 +170,6 @@ bool tryResolveValueSelectors(const llvm::Module &module,
   // Global initializer DAGs can be large and are not normally part of V2N.
   // Traverse them only when the instruction scan left a constant selector
   // unresolved.
-  const bool NeedsGlobalConstantScan = std::any_of(
-      candidates.begin(), candidates.end(), [](const auto &entry) {
-        return !entry.second.value &&
-               (entry.first.kind == ValueSelectorKind::UConstant ||
-                entry.first.kind == ValueSelectorKind::ConstantAddr);
-      });
   if (NeedsGlobalConstantScan) {
     for (const llvm::GlobalValue &global : module.global_values()) {
       auto *mutableGlobal = const_cast<llvm::GlobalValue *>(&global);
@@ -201,20 +178,130 @@ bool tryResolveValueSelectors(const llvm::Module &module,
       }
     }
   }
+  return true;
+}
+
+bool needsGlobalConstantScan(
+    const std::map<ValueSelector, SelectorCandidate> &candidates) {
+  return std::any_of(candidates.begin(), candidates.end(),
+                     [](const auto &entry) {
+                       return !entry.second.Value &&
+                              (entry.first.kind == ValueSelectorKind::UConstant ||
+                               entry.first.kind ==
+                                   ValueSelectorKind::ConstantAddr);
+                     });
+}
+
+} // namespace
+
+bool tryResolveValueSelectors(const llvm::Module &module,
+                              llvm::ArrayRef<ValueSelector> selectors,
+                              std::vector<ExtValuePtr> &resolved,
+                              std::string &Error) {
+  std::map<ValueSelector, SelectorCandidate> candidates;
+  for (const auto &selector : selectors) {
+    candidates.emplace(selector, SelectorCandidate{});
+  }
+
+  std::string SelectorError;
+  auto add = [&](const ExtValuePtr &value) {
+    ValueSelector selector;
+    if (!tryMakeValueSelector(value, selector, SelectorError)) {
+      return true;
+    }
+    auto found = candidates.find(selector);
+    if (found == candidates.end()) {
+      return true;
+    }
+    if (!found->second.Value) {
+      found->second.Value = value;
+    } else if (!sameExtValue(*found->second.Value, value)) {
+      found->second.Collision = true;
+    }
+    return true;
+  };
+
+  if (!scanSelectableValues(module, add, needsGlobalConstantScan(candidates),
+                            Error)) {
+    return false;
+  }
 
   resolved.clear();
   resolved.reserve(selectors.size());
   for (const auto &selector : selectors) {
     const auto &candidate = candidates.at(selector);
-    if (!candidate.value) {
+    if (!candidate.Value) {
       Error = "value selector not found in current IR: " + selector.stable;
       return false;
     }
-    if (candidate.collision) {
+    if (candidate.Collision) {
       Error = "value selector is ambiguous in current IR: " + selector.stable;
       return false;
     }
-    resolved.push_back(*candidate.value);
+    resolved.push_back(*candidate.Value);
+  }
+  return true;
+}
+
+bool tryResolveValueSelectorsByStableKey(
+    const llvm::Module &module, llvm::ArrayRef<ValueSelector> selectors,
+    std::vector<ExtValuePtr> &resolved, std::vector<std::string> &TypeMismatches,
+    std::string &Error) {
+  // The oracle table comes from a different but structurally identical module
+  // (debug IR vs stripped IR), where aggregate type names can be anonymized.
+  // Match on (kind, stable) and keep the type only as a consistency check.
+  using Key = std::pair<ValueSelectorKind, std::string>;
+  struct KeyCandidate {
+    std::optional<ExtValuePtr> Value;
+    std::string Type;
+    bool Collision = false;
+  };
+  std::map<Key, KeyCandidate> candidates;
+  for (const auto &selector : selectors) {
+    candidates.emplace(Key{selector.kind, selector.stable}, KeyCandidate{});
+  }
+
+  std::string SelectorError;
+  auto add = [&](const ExtValuePtr &value) {
+    ValueSelector selector;
+    if (!tryMakeValueSelector(value, selector, SelectorError)) {
+      return true;
+    }
+    auto found = candidates.find(Key{selector.kind, selector.stable});
+    if (found == candidates.end()) {
+      return true;
+    }
+    if (!found->second.Value) {
+      found->second.Value = value;
+      found->second.Type = selector.type;
+    } else if (!sameExtValue(*found->second.Value, value)) {
+      found->second.Collision = true;
+    }
+    return true;
+  };
+
+  if (!scanSelectableValues(module, add, false, Error)) {
+    return false;
+  }
+
+  resolved.clear();
+  TypeMismatches.clear();
+  resolved.reserve(selectors.size());
+  for (const auto &selector : selectors) {
+    const auto &candidate = candidates.at(Key{selector.kind, selector.stable});
+    if (!candidate.Value) {
+      Error = "stable selector not found in current IR: " + selector.stable;
+      return false;
+    }
+    if (candidate.Collision) {
+      Error = "stable selector is ambiguous in current IR: " + selector.stable;
+      return false;
+    }
+    if (!selector.type.empty() && !candidate.Type.empty() &&
+        selector.type != candidate.Type) {
+      TypeMismatches.push_back(selector.stable);
+    }
+    resolved.push_back(*candidate.Value);
   }
   return true;
 }

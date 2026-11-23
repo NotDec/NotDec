@@ -23,8 +23,10 @@ struct AllGraphs;
 /// create this object; it is only wired when the explicit eval flag is used.
 class MergePolicyEval {
 public:
+  // OraclePath 为空时从当前 module 的 DI 元数据收集真值；非空时改为加载外部
+  // oracle 表（由带 debug 的那次运行导出），用于给无 debug 的 IR 评分。
   MergePolicyEval(const llvm::Module &M, llvm::StringRef OutputDir,
-                  unsigned PointerSize);
+                  unsigned PointerSize, llvm::StringRef OraclePath = "");
   ~MergePolicyEval();
 
   void observeValueNode(const ExtValuePtr &Val, binarysub::SimpleType Ty);

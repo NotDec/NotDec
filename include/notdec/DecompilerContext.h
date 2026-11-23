@@ -17,6 +17,8 @@ struct Options {
   std::string workDir;
   bool fastWorkDir = false;
   std::string mergeEvalDir;
+  // 外部真值表：给无 debug 的 IR 评分时替代本 module 的 DI 元数据。
+  std::string mergeEvalOracle;
   std::string emitTRInputIR;
   std::string emitPostConstraintState;
   std::string loadPostConstraintState;

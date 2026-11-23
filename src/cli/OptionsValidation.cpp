@@ -176,6 +176,10 @@ std::optional<std::string> validateOptions(const DriverOptions &Opts) {
   if (!Opts.Opts.mergeEvalDir.empty() && EffectiveLevel < 2) {
     return "--merge-eval-dir requires type recovery (tr-level >= 2).";
   }
+  if (!Opts.Opts.mergeEvalOracle.empty() && Opts.Opts.mergeEvalDir.empty()) {
+    return "--merge-eval-oracle requires --merge-eval-dir (the oracle replaces "
+           "the DI metadata source, the summary is still written there).";
+  }
   if (getSuffix(Opts.OutputPath) == ".sol" && EffectiveLevel < 2) {
     return "Solidity output requires type recovery (tr-level >= 2).";
   }

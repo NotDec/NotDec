@@ -2,6 +2,7 @@
 
 #include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
 #include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
+#include "notdec/TypeRecovery/mlsub/ValueSelector.h"
 #include "Utils/Files.h"
 
 
@@ -21,6 +22,7 @@
 #include <llvm/Support/FileSystem.h>
 #include <llvm/Support/FormatVariadic.h>
 #include <llvm/Support/JSON.h>
+#include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Support/raw_ostream.h>
 
 #include <algorithm>
@@ -300,10 +302,130 @@ struct MergePolicyEval::Impl {
   std::vector<BadUnionRecord> BadUnions;
   std::uint64_t AddSubtypeCalls = 0;
 
-  Impl(const llvm::Module &M, llvm::StringRef OutputDir, unsigned PointerSize)
+  Impl(const llvm::Module &M, llvm::StringRef OutputDir, unsigned PointerSize,
+       llvm::StringRef OraclePath)
       : M(M), OutputDir(OutputDir.str()), PointerSize(PointerSize) {
-    collectDebugInfo();
-    writeDebugInfoValueTypes();
+    if (OraclePath.empty()) {
+      collectDebugInfo();
+      writeOracleTable();
+      writeDebugInfoValueTypes();
+    } else {
+      loadOracleTable(OraclePath);
+    }
+  }
+
+  // 外部 oracle：把 debug IR 里收集到的 "稳定 selector -> 原始类型" 表导出，
+  // 之后可以在结构相同、但类型名被匿名化的黑盒 IR 上评分。`type` 字段只作
+  // 一致性检查，匹配用 (kind, stable)。
+  void writeOracleTable() const {
+    std::error_code EC = llvm::sys::fs::create_directories(OutputDir);
+    if (EC) {
+      llvm::errs() << "Warning: failed to create merge eval dir " << OutputDir
+                   << ": " << EC.message() << "\n";
+      return;
+    }
+    llvm::raw_fd_ostream Out(join(OutputDir, "oracle.json"), EC,
+                             llvm::sys::fs::OF_Text);
+    if (EC) {
+      llvm::errs() << "Warning: failed to write oracle.json: " << EC.message()
+                   << "\n";
+      return;
+    }
+    llvm::json::Array Entries;
+    std::size_t Skipped = 0;
+    for (const auto &[Value, Oracle] : OracleByValue) {
+      ValueSelector Selector;
+      std::string SelectorError;
+      if (!tryMakeValueSelector(Value, Selector, SelectorError)) {
+        ++Skipped;
+        continue;
+      }
+      llvm::json::Object Entry{{"kind", static_cast<int>(Selector.kind)},
+                               {"stable", Selector.stable},
+                               {"type", Selector.type},
+                               {"pretty", Oracle.Pretty},
+                               {"strict", Oracle.StrictKey},
+                               {"source", Oracle.Source},
+                               {"strict_struct_pointer",
+                                Oracle.IsStrictStructPointer}};
+      Entries.push_back(std::move(Entry));
+    }
+    llvm::json::Object Root{{"version", 1}, {"entries", std::move(Entries)}};
+    Out << llvm::formatv("{0:2}", llvm::json::Value(std::move(Root))) << "\n";
+    if (Skipped != 0) {
+      llvm::errs() << "Warning: oracle table: " << Skipped
+                   << " value(s) have no stable selector and were skipped\n";
+    }
+  }
+
+  void loadOracleTable(llvm::StringRef Path) {
+    auto Buffer = llvm::MemoryBuffer::getFile(Path);
+    if (!Buffer) {
+      llvm::errs() << "Error: cannot read merge-eval oracle '" << Path
+                   << "'\n";
+      std::exit(1);
+    }
+    auto Parsed = llvm::json::parse((*Buffer)->getBuffer());
+    if (!Parsed) {
+      llvm::errs() << "Error: merge-eval oracle '" << Path
+                   << "' is not valid JSON: " << llvm::toString(Parsed.takeError())
+                   << "\n";
+      std::exit(1);
+    }
+    auto *Root = Parsed->getAsObject();
+    auto *Entries = Root == nullptr ? nullptr : Root->getArray("entries");
+    if (Entries == nullptr) {
+      llvm::errs() << "Error: merge-eval oracle '" << Path
+                   << "' must contain an 'entries' array\n";
+      std::exit(1);
+    }
+
+    std::vector<ValueSelector> Selectors;
+    std::vector<OracleType> Oracles;
+    for (const auto &EntryValue : *Entries) {
+      auto *Entry = EntryValue.getAsObject();
+      if (Entry == nullptr) {
+        continue;
+      }
+      auto Kind = Entry->getInteger("kind");
+      auto Stable = Entry->getString("stable");
+      if (!Kind || !Stable) {
+        continue;
+      }
+      ValueSelector Selector;
+      Selector.kind = static_cast<ValueSelectorKind>(*Kind);
+      Selector.stable = Stable->str();
+      Selector.type = Entry->getString("type").value_or("").str();
+      OracleType Oracle;
+      Oracle.Pretty = Entry->getString("pretty").value_or("").str();
+      Oracle.StrictKey = Entry->getString("strict").value_or("").str();
+      Oracle.Source = Entry->getString("source").value_or("").str();
+      Oracle.IsStrictStructPointer =
+          Entry->getBoolean("strict_struct_pointer").value_or(false);
+      Selectors.push_back(std::move(Selector));
+      Oracles.push_back(std::move(Oracle));
+    }
+
+    std::vector<ExtValuePtr> Resolved;
+    std::vector<std::string> TypeMismatches;
+    std::string Error;
+    if (!tryResolveValueSelectorsByStableKey(M, Selectors, Resolved,
+                                             TypeMismatches, Error)) {
+      llvm::errs() << "Error: merge-eval oracle '" << Path
+                   << "': " << Error << "\n";
+      std::exit(1);
+    }
+    for (std::size_t Index = 0; Index < Resolved.size(); ++Index) {
+      OracleByValue.insert_or_assign(Resolved[Index], std::move(Oracles[Index]));
+    }
+    llvm::errs() << "Info: merge-eval oracle loaded " << Resolved.size()
+                 << " value(s) from " << Path;
+    if (!TypeMismatches.empty()) {
+      llvm::errs() << " (" << TypeMismatches.size()
+                   << " value(s) have a different rendered IR type, e.g. "
+                   << TypeMismatches.front() << ")";
+    }
+    llvm::errs() << "\n";
   }
 
   void recordOracle(const ExtValuePtr &Val, llvm::DIType *Ty,
@@ -785,8 +907,9 @@ struct MergePolicyEval::Impl {
 
 MergePolicyEval::MergePolicyEval(const llvm::Module &M,
                                  llvm::StringRef OutputDir,
-                                 unsigned PointerSize)
-    : P(std::make_unique<Impl>(M, OutputDir, PointerSize)) {}
+                                 unsigned PointerSize,
+                                 llvm::StringRef OraclePath)
+    : P(std::make_unique<Impl>(M, OutputDir, PointerSize, OraclePath)) {}
 
 MergePolicyEval::~MergePolicyEval() = default;
 

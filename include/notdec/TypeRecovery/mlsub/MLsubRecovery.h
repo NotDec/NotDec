@@ -108,6 +108,8 @@ class MLsubRecovery {
   std::string SignatureFile;
   std::string ExtraConstraintsFile;
   std::string MergeEvalDir;
+  // 外部真值表（可选）：给无 debug 的 IR 评分时使用。
+  std::string MergeEvalOracle;
   std::string EmitPostConstraintStateDir;
   std::string LoadPostConstraintStateDir;
   std::string EmitMergeListPath;
@@ -202,6 +204,9 @@ public:
     setPNDiffPolicyOverride(std::move(PNDiffPolicy));
   }
   void setMergeEvalDir(std::string Dir) { MergeEvalDir = std::move(Dir); }
+  void setMergeEvalOracle(std::string Path) {
+    MergeEvalOracle = std::move(Path);
+  }
   void setNameBindingFiles(std::string Bindings, std::string EmitCatalog,
                            std::string Report) {
     NameBindingsFile = std::move(Bindings);

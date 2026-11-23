@@ -174,6 +174,7 @@ void PassEnv::prepareTypeRecoveryContext() {
     TR = std::make_shared<mlsub::MLsubRecovery>(Mod, MAM);
   }
   TR->setMergeEvalDir(MergeEvalDir);
+  TR->setMergeEvalOracle(MergeEvalOracle);
   TR->setPostConstraintCheckpointDirectories(EmitPostConstraintState,
                                              LoadPostConstraintState);
   TR->setTypeRecoveryLevel(TypeRecoveryLevel);
@@ -207,6 +208,7 @@ bool DecompileConfig::build_passes(int level, std::string &Error) {
   Pipeline.FrozenTRInputIR = Opts.frozenTRInputIR;
   Pipeline.HTypeDumpPath = HTypeDumpPath;
   Pipeline.MergeEvalDir = Opts.mergeEvalDir;
+  Pipeline.MergeEvalOracle = Opts.mergeEvalOracle;
   Pipeline.MergeStructPtrLoadStore = Opts.mergeStructPtrLoadStore;
   Pipeline.EmitPostConstraintState = Opts.emitPostConstraintState;
   Pipeline.LoadPostConstraintState = Opts.loadPostConstraintState;
@@ -319,6 +321,7 @@ void PassEnv::add_type_recovery_passes(int level, bool SplitFreePhi) {
 
 bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
   MergeEvalDir = Opts.MergeEvalDir;
+  MergeEvalOracle = Opts.MergeEvalOracle;
   EmitPostConstraintState = Opts.EmitPostConstraintState;
   LoadPostConstraintState = Opts.LoadPostConstraintState;
   EmitMergeListPath = Opts.EmitMergeListPath;

@@ -91,6 +91,14 @@ static cl::opt<std::string> mergeEvalDir(
     cl::desc("Write DebugInfo merge-policy evaluation files to this directory."),
     cl::init(""), cl::value_desc("dir"), cl::Optional, cl::cat(NotdecCat));
 
+static cl::opt<std::string> mergeEvalOracle(
+    "merge-eval-oracle",
+    cl::desc("JSON oracle table (stable selector -> debug type) emitted by a "
+             "previous --merge-eval-dir run. Lets --merge-eval-dir score a "
+             "debug-free module against a debug IR."),
+    cl::init(""), cl::value_desc("oracle.json"), cl::Optional,
+    cl::cat(NotdecCat));
+
 static cl::opt<bool> mergeStructPtrLoadStore(
     "merge-struct-ptr-load-store",
     cl::desc("Merge load/store target variables when both look like struct "
@@ -212,6 +220,7 @@ int parseCommandLine(int argc, char **argv, DriverOptions &Out) {
   Out.Opts.trLevel = trLevel;
   Out.Opts.log_level = LogLevel;
   Out.Opts.mergeEvalDir = mergeEvalDir;
+  Out.Opts.mergeEvalOracle = mergeEvalOracle;
   Out.Opts.mergeStructPtrLoadStore = mergeStructPtrLoadStore;
   Out.Opts.emitTRInputIR = emitTRInputIR;
   Out.Opts.frozenTRInputIR = frozenTRInputIR;

@@ -108,7 +108,8 @@ void MLsubRecovery::runImpl() {
   NeedInstantiationKeys = !EmitMergeListPath.empty() || UseMergeList;
   instantiationProvenance() = InstantiationProvenance{};
   if (!MergeEvalDir.empty()) {
-    MergeEval = std::make_shared<MergePolicyEval>(M, MergeEvalDir, PointerSize);
+    MergeEval = std::make_shared<MergePolicyEval>(
+        M, MergeEvalDir, PointerSize, MergeEvalOracle);
   } else {
     MergeEval.reset();
   }
