@@ -350,3 +350,18 @@ emitTRInput/genASTTypes/solveAndLowerTypes）。
 - `MLsubSemanticInputs.cpp` 1885 → 1533 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 21 步：call-slot 合并事务 → ConstraintsGeneratorCallSlotMerge.cpp（补第 10 步）
+
+- 先建 `include/notdec/TypeRecovery/mlsub/CallSlotMerge.h`，承接 9 个 call-slot
+  结构体（`CallSlotMergeEntry`、`CallSlotMergeGroup`、`CallFunctionMergePlan`、
+  `CallFormalSlotLabel`、`CallSlotMergeRoot`、`PreparedCallSlotMergeGroup`、
+  `PendingCallPolicyMerge`、`PendingPNDiffUnify`、`PendingCallMergeEffects`）
+  和三个跨 TU 的函数声明；头里前向声明 `ConstraintsGenerator`。
+- 然后把 `formatSimpleTypeForTrace` 起、`applyTransactionalCallSlotMergePolicy`
+  止（985 行）移到 `ConstraintsGeneratorCallSlotMerge.cpp`；新 TU 需要
+  `using namespace cg_detail;`。
+- `ConstraintsGeneratorMerge.cpp` 1645 → 582 行（只剩 call-interface、候选记录、
+  deferred 调用约束）。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
