@@ -246,3 +246,14 @@ Phase 2 结果：`ConstraintsGenerator.cpp` 3362 行 → 709 行，拆出
 ## Phase 4：MLsubRecovery.cpp（3884 行）
 
 （待追加）
+
+### 第 11 步：summary/signature 覆盖与内建语义 → MLsubOverrides.cpp
+
+- 依赖图确认：覆盖 spec 查询、builtin import semantics 表、pointer/ret-alias
+  注解、`buildOverrideType`、`applySummaryOverride`、`applyUpperBoundSignatureOverride`、
+  `applyExtraConstraints` 这一整段（734 行）的匿名命名空间辅助只在本段使用
+  （`lookup*`、`monomorphicPositionOverrides`、`builtinImportSemantics` 等）。
+- 移到 `src/TypeRecovery/mlsub/MLsubOverrides.cpp`。
+- `MLsubRecovery.cpp` 3884 → 3150 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
