@@ -365,3 +365,22 @@ emitTRInput/genASTTypes/solveAndLowerTypes）。
   deferred 调用约束）。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+## Phase 6：ConstraintsGenerator.h 瘦身（1653 行）
+
+### 第 22 步：数据类型与 visitor 定义移出主头
+
+- 10 个纯数据 nested 结构体（`DeferredCallConstraint`、`ReturnValueMergeCandidate`、
+  `DeferredPtrAdd`、`StructPtrSlotMergeCandidate`、`StructFieldSlice`、
+  `StructFieldFollowupMergeCandidate`、`CallArgStructPtrMergeCandidate`、
+  `CallSlotMergeDecision`、`MergeJournalEntry`、`ListMergeGroupState`）和
+  顶层 `InstantiationProvenance` 移到
+  `include/notdec/TypeRecovery/mlsub/ConstraintsGeneratorTypes.h`；
+  类内保留 `using X = ::notdec::mlsub::X;`，`ConstraintsGenerator::X` 引用不变。
+- `MLsubVisitor` 从类内定义改成类内前向声明 + 类外定义，完整定义移到
+  `include/notdec/TypeRecovery/mlsub/MLsubVisitorImpl.h`；`ConstraintsGenerator.cpp`、
+  `MLsubVisitor.cpp`、`MLsubVisitorStorage.cpp` 各自包含该头。
+- `MLsubInternal.h` 顶部过时的"单文件分组"说明更新为当前按职责拆分的布局。
+- 头文件 1653 → 1529 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
