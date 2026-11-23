@@ -257,3 +257,12 @@ Phase 2 结果：`ConstraintsGenerator.cpp` 3362 行 → 709 行，拆出
 - `MLsubRecovery.cpp` 3884 → 3150 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 12 步：多态调用证据 → MLsubPolyEvidence.cpp
+
+- `PolyShape`/`polyMix`/`polyMixString`/`polyTypeShape`、`recordPolyCallEvidence`、
+  `writePolyCallEvidenceReport`（217 行）移到 `MLsubPolyEvidence.cpp`。
+  形状哈希辅助只在本段使用；两个成员函数声明在头里，可跨 TU 调用。
+- `MLsubRecovery.cpp` 3150 → 2933 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
