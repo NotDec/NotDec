@@ -266,3 +266,18 @@ Phase 2 结果：`ConstraintsGenerator.cpp` 3362 行 → 709 行，拆出
 - `MLsubRecovery.cpp` 3150 → 2933 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 13 步：类型落地 → MLsubTypeOutput.cpp
+
+- `convertSimpleType` 起、`convertSimpleTypeVal` 止（322 行）移到
+  `MLsubTypeOutput.cpp`：ExtValue→SimpleType 转换、聚合返回记录/槽位、
+  PNDiff 变量对统一、常量与指令分支。
+- `MLsubRecovery.cpp` 2933 → 2611 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+Phase 4 中间结果：`MLsubRecovery.cpp` 3884 → 2611 行，拆出
+`MLsubOverrides.cpp`(821)、`MLsubPolyEvidence.cpp`(217)、`MLsubTypeOutput.cpp`(322)。
+剩余主要是 pipeline 主体：`runImpl`/`bottomUpPhase`/`genTypes`/`genASTTypes`/
+`prepareSCC` 和 `loadMergeList`，其中 `bottomUpPhase`(593) 与 `prepareSCC`(691)
+是超长单函数，只能整体移动。
