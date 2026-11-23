@@ -384,3 +384,37 @@ emitTRInput/genASTTypes/solveAndLowerTypes）。
 - 头文件 1653 → 1529 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+## 结论
+
+四个目标文件全部拆完，`ConstraintsGenerator.h` 瘦身，拆分后的布局：
+
+| 维度 | 拆分前 | 拆分后 |
+| --- | --- | --- |
+| `MLsubSupport.cpp` | 4048 | `MLsubTiming`(253) / `MLsubSemanticInputs`(1533) / `MLsubIRHelpers`(759) / `MLsubReports`(972) / `PNDiffSupport`(465) / `MLsubPolicyConfig`(439) / `MLsubPolyMarking`(104) |
+| `ConstraintsGenerator.cpp` | 3362 | `ConstraintsGenerator`(710) / `MergeList`(527) / `ValueIndex`(343) / `FieldMerge`(934) / `MergeScope`(1126) / `Support`(336) |
+| `ConstraintsGeneratorMerge.cpp` | 2022 | `CallSlotMerge`(1065) / `StructSlotMerge`(456) / `Merge`(582) + `CallSlotMerge.h` |
+| `MLsubRecovery.cpp` | 3884 | `MLsubRecovery`(791) / `MLsubOverrides`(821) / `MLsubBottomUp`(700) / `MLsubPrepareSCC`(777) / `MLsubGenTypes`(501) / `MLsubTypeOutput`(409) / `MLsubPolyEvidence`(304) |
+| `MLsubVisitor.cpp` | 2459 | `MLsubVisitor`(991) / `MLsubVisitorStorage`(1553) |
+| `ConstraintsGenerator.h` | 1653 | 1529 + `ConstraintsGeneratorTypes.h` + `MLsubVisitorImpl.h` |
+
+拆分后最大的实现文件 1553 行，四条线（约束生成 / 合并策略 / 语义输入 / 报告输出）
+各自有独立文件，不再互相踩文件。
+
+验证（每一步都执行）：
+
+- 构建：`cmake --build build --target notdec -j 16` 通过；最后一次全量 clean 构建
+  `cmake --build build --target all -j 32` 73.35s 通过（213 个目标）。
+- 小样例 `test/type-recovery/llvm-ir/cases/10_BottomUp1.ll`
+  （`--tr-level=2 -g --work-dir`）四件套与拆分前逐字节一致：
+  `ValueTypes 38db8756…`、`ValueHTypes 90351463…`、`ImportantHTypes cf4bb393…`、
+  `VarOrigins 2694c204…`。
+- fortune（`/sn640/notdec-interactive/fortune`，list 模式）四件套与拆分前逐字节一致：
+  `ValueTypes 31e8c703…`、`ValueHTypes ccbcc3bd…`、`ImportantHTypes 7bf2a73c…`、
+  `VarOrigins efadd29b…`。
+- `ctest --test-dir build -j 16` 51/53，失败项仍是拆分前就存在的
+  `structuring-smoke`、`sailr-bench2-migration`。
+
+后续可做（不在本次范围）：`MLsubSemanticInputs.cpp`(1533) 再切"覆盖校验 /
+extra-constraint 应用"；`MLsubVisitorStorage.cpp`(1553) 再切 storage slot / bytes
+解码；`ConstraintsGenerator.h` 剩余部分是类的数据模型和 API，再瘦身需要 pimpl。
