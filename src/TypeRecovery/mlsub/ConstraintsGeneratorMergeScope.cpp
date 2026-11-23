@@ -1,0 +1,1126 @@
+
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Bitcode/BitcodeWriter.h>
+#include <llvm/Analysis/ValueTracking.h>
+#include "Passes/evm/support/PatternHelpers.h"
+#include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
+#include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
+#include "Utils/CallGraphDotInfo.h"
+#include "binarysub/LogDir.h"
+#include "binarysub/binarysub-core.h"
+#include "binarysub/binarysub-primitive-semantics.h"
+#include "binarysub/binarysub.h"
+#include "binarysub/HType.h"
+#include "notdec/TypeRecovery/mlsub/HTypeDebug.h"
+#include "notdec/TypeRecovery/mlsub/HTypeNormalize.h"
+#include "notdec/TypeRecovery/mlsub/AllocatorBoundaryAnalysis.h"
+#include "notdec/TypeRecovery/mlsub/PolymorphicMarking.h"
+#include "notdec/TypeRecovery/mlsub/Metadata.h"
+#include "notdec/TypeRecovery/mlsub/MLsubInternal.h"
+#include "notdec/TypeRecovery/mlsub/PolymorphicPositions.h"
+#include "binarysub/TypeBuilder.h"
+#include "notdec/TypeRecovery/LowTypeUtils.h"
+
+
+#include <cassert>
+#include <execinfo.h>
+#include <llvm/IR/AssemblyAnnotationWriter.h>
+#include <llvm/Support/GraphWriter.h>
+#include <llvm/ADT/MapVector.h>
+#include <llvm/ADT/SmallPtrSet.h>
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/StringExtras.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/CFG.h>
+#include <llvm/IR/DataLayout.h>
+#include <llvm/IR/Dominators.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Intrinsics.h>
+#include <llvm/IR/Metadata.h>
+#include <llvm/IR/Operator.h>
+#include <llvm/Support/Casting.h>
+#include <llvm/Support/ErrorHandling.h>
+#include <llvm/Support/FormatVariadic.h>
+#include <llvm/Support/FormattedStream.h>
+#include <llvm/Support/FileSystem.h>
+#include <llvm/Support/JSON.h>
+#include <llvm/Support/SHA256.h>
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <fstream>
+#include <iomanip>
+#include <limits>
+#include <memory>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <string>
+#include <sys/resource.h>
+#include <tuple>
+#include <unistd.h>
+#include <vector>
+
+using namespace llvm;
+
+#define DEBUG_TYPE "mlsub_generator"
+
+#ifndef NOTDEC_DEFAULT_MLSUB_SUMMARY_OVERRIDE_PATH
+#define NOTDEC_DEFAULT_MLSUB_SUMMARY_OVERRIDE_PATH ""
+#endif
+
+#include "ConstraintsGeneratorInternal.h"
+
+
+namespace notdec::mlsub {
+
+using namespace cg_detail;
+
+// 合并策略主流程与 frame veto：merge scope 开关、决策 veto、同函数结构指针
+// 策略（shouldMergeSameFunctionStructPtrSubtype + 局部子类型队列），以及
+// "跨栈帧/跨函数"合并的否决与诊断。
+//
+// 从 ConstraintsGenerator.cpp 拆出来的：成员定义，跨 TU 只依赖类声明与
+// ConstraintsGeneratorSupport.cpp 里的事件 owner 辅助。
+
+bool ConstraintsGenerator::mergeScopeMatchesFunction(
+    const llvm::Function *Function, MergeScopePolicy Policy) const {
+  if (Function == nullptr) {
+    return false;
+  }
+  const auto &Config = mergeFunctionScopeConfig();
+  if (!Config.Active ||
+      (Config.Policies & mergeScopePolicyBit(Policy)) == 0) {
+    return false;
+  }
+  const llvm::StringRef Name = Function->getName();
+  llvm::StringRef StrippedName = Name;
+  while (StrippedName.starts_with("_")) {
+    StrippedName = StrippedName.drop_front();
+  }
+  for (const std::string &Pattern : Config.Patterns) {
+    if (globMatch(Pattern, Name)) {
+      return true;
+    }
+    llvm::StringRef StrippedPattern = Pattern;
+    while (StrippedPattern.starts_with("_")) {
+      StrippedPattern = StrippedPattern.drop_front();
+    }
+    if (!StrippedName.empty() && globMatch(StrippedPattern, StrippedName)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ConstraintsGenerator::mergeScopeMatchesNode(SimpleType Ty,
+                                                 MergeScopePolicy Policy) const {
+  if (!Ty) {
+    return false;
+  }
+  return mergeScopeMatchesFunction(getVariableOwningFunction(Ty), Policy);
+}
+
+bool ConstraintsGenerator::mergeScopeSlotMatches(llvm::StringRef Slot) const {
+  const auto &Config = mergeFunctionScopeConfig();
+  if (Config.Slots.empty()) {
+    return true;
+  }
+  for (const std::string &Pattern : Config.Slots) {
+    // A bare number is shorthand for argN, so SLOTS=2 reads like "parameter 2".
+    llvm::StringRef P = Pattern;
+    const bool AllDigits = !P.empty() && P.find_first_not_of("0123456789") ==
+                                             llvm::StringRef::npos;
+    if (AllDigits) {
+      if (Slot == ("arg" + P).str()) {
+        return true;
+      }
+      continue;
+    }
+    if (globMatch(P, Slot)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool ConstraintsGenerator::mergeScopeSkipFor(MergeScopePolicy Policy) const {
+  const auto &Config = mergeFunctionScopeConfig();
+  if (!Config.Active ||
+      (Config.Policies & mergeScopePolicyBit(Policy)) == 0) {
+    return false;
+  }
+  if (Config.Mode == MergeScopeMode::Skip) {
+    return true;
+  }
+  // "strict" is only defined for the two round-one policies.
+  return Config.Mode == MergeScopeMode::Strict &&
+         Policy != MergeScopePolicy::LocalSubtype &&
+         Policy != MergeScopePolicy::ReverseEdge;
+}
+
+bool ConstraintsGenerator::mergeScopeStrictFor(MergeScopePolicy Policy) const {
+  const auto &Config = mergeFunctionScopeConfig();
+  return Config.Active && Config.Mode == MergeScopeMode::Strict &&
+         (Config.Policies & mergeScopePolicyBit(Policy)) != 0 &&
+         (Policy == MergeScopePolicy::LocalSubtype ||
+          Policy == MergeScopePolicy::ReverseEdge);
+}
+
+bool ConstraintsGenerator::mergeScopeActive() const {
+  return mergeFunctionScopeConfig().Active;
+}
+
+// ---- Value-label veto (20261021-195, experiment aid only) ----------------
+// NOTDEC_MERGE_VETO_VALUES=<substr;substr;...> refuses a same-fn-struct-ptr
+// merge when a side's value set already contains a value whose stable label
+// holds one of the substrings.  NOTDEC_MERGE_VETO_MODE picks the sides:
+// "either" (default) = one matching side is enough, "both" = only when both
+// sides match.  Not a configuration knob: it exists to ask "which kind of value
+// makes the merge harmful" (a %add-derived cursor, a call result, a stack
+// reload, a loaded pointer) without rebuilding per question.  Unset = off.
+const std::vector<std::string> &mergeVetoValuePatterns() {
+  static const std::vector<std::string> Patterns = [] {
+    std::vector<std::string> Out;
+    const char *Raw = std::getenv("NOTDEC_MERGE_VETO_VALUES");
+    if (Raw == nullptr) {
+      return Out;
+    }
+    llvm::SmallVector<llvm::StringRef, 8> Parts;
+    llvm::StringRef(Raw).split(Parts, ';');
+    for (llvm::StringRef Part : Parts) {
+      Part = Part.trim();
+      if (!Part.empty()) {
+        Out.push_back(Part.str());
+      }
+    }
+    return Out;
+  }();
+  return Patterns;
+}
+
+bool mergeVetoNeedsBothSides() {
+  static const bool Both = [] {
+    const char *Raw = std::getenv("NOTDEC_MERGE_VETO_MODE");
+    return Raw != nullptr && llvm::StringRef(Raw).trim() == "both";
+  }();
+  return Both;
+}
+
+bool ConstraintsGenerator::mergeVetoValueMatch(SimpleType Ty) const {
+  const auto &Patterns = mergeVetoValuePatterns();
+  if (Patterns.empty() || Ty == nullptr) {
+    return false;
+  }
+  const auto &Rev = V2N.rev();
+  auto It = Rev.find(Ty);
+  if (It == Rev.end()) {
+    return false;
+  }
+  for (const auto &Val : It->second) {
+    const std::string Label = toStableString(Val);
+    for (const std::string &Pattern : Patterns) {
+      if (Label.find(Pattern) != std::string::npos) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool ConstraintsGenerator::tryMergeVariablesForPolicy(
+    llvm::StringRef Policy, SimpleType From, SimpleType Into,
+    const std::string &TraceDetail,
+    std::vector<StructFieldFollowupMergeCandidate> &FollowupSink) {
+  From = binarysub::resolve_variable(From);
+  Into = binarysub::resolve_variable(Into);
+  auto *FromVar = From ? From->getAsVariableState() : nullptr;
+  auto *IntoVar = Into ? Into->getAsVariableState() : nullptr;
+  if (FromVar == nullptr || IntoVar == nullptr || From.get() == Into.get()) {
+    return false;
+  }
+  if (FromVar->level != IntoVar->level || FromVar->size != IntoVar->size) {
+    return false;
+  }
+  binarysub::ConstraintContext Context;
+  binarysub::ConstraintContext *ContextPtr =
+      configureConstraintContext(Context) ? &Context : nullptr;
+  // PNDiff unifications are deferred: they are not part of the SimpleType
+  // transaction, so applying them before a speculative merge is known to
+  // survive leaves the PNDiff graph claiming merges that the rollback undid
+  // (the transactional call-slot path defers them the same way, in
+  // Effects.PNDiffUnifies).  They are applied once, after the surviving try.
+  std::vector<std::pair<SimpleType, SimpleType>> PNDiffUnifies;
+  auto MergeObserver = [&](const SimpleType &Lhs, const SimpleType &Rhs) {
+    PNDiffUnifies.push_back({Lhs, Rhs});
+  };
+  PNDiffUnifies.push_back({From, Into});
+  // NOTDEC_NO_INT_STRUCT_COEXIST=no-store-load: a merge boundary has its own
+  // transaction, so a merge that lets an integer view and a structured view
+  // coexist can be rolled back and redone with the store->load coupling
+  // suppressed -- without moving the checkpoint to the whole constraint call.
+  // The value bookkeeping below runs only for the surviving attempt.
+  const bool MergeLocalRetry =
+      binarysub::intStructCoexistPolicy() ==
+      binarysub::IntStructCoexistPolicy::LocalRetry;
+  // 20261010-157：策略合并的 frame 守卫复用同一个事务边界。整次策略合并尝试
+  // 在事务里执行；只要尝试过程中出现 frame 与其它节点的合并（显式或递归），
+  // 就整体回滚并按“未合并”返回。不做新事务、不嵌套。
+  const bool FrameGuard = FrameNoPolicyMerge && ContextPtr != nullptr;
+  bool FrameRefused = false;
+  bool JournalOpen = false;
+  binarysub::expected<void, binarysub::Error> Result;
+  if ((MergeLocalRetry || FrameGuard) && ContextPtr != nullptr) {
+    bool Coexist = false;
+    if (MergeLocalRetry) {
+      Context.onIntStructCoexist = [&Coexist](const SimpleType &,
+                                              const SimpleType &) {
+        Coexist = true;
+      };
+    }
+    Context.stats = &CurrentConstraintStats;
+    if (FrameGuard) {
+      Context.validateVariableMerge =
+          [this, &FrameRefused](const binarysub::MergeEvent &Event)
+          -> binarysub::expected<void, binarysub::Error> {
+        if (isFrameCrossMerge(Event)) {
+          FrameRefused = true;
+          return binarysub::unexpected<binarysub::Error>(
+              binarysub::Error::make("frame policy merge refused"));
+        }
+        return binarysub::expected<void, binarysub::Error>{};
+      };
+    }
+    binarysub::SimpleTypeTransaction Tx;
+    beginMergeJournalTransaction();
+    JournalOpen = MergeJournalEnabled;
+    Result = binarysub::merge_variable_into(From, Into, MergeObserver,
+                                            ContextPtr);
+    if (FrameRefused) {
+      Tx.rollback();
+      if (JournalOpen) {
+        rollbackMergeJournalTransaction();
+        JournalOpen = false;
+      }
+      ++FramePolicyMergesRefused;
+      emitTypeRecoveryTrace("[merge-policy:" + Policy.str() +
+                            ":frame-refused] from=" +
+                            binarysub::debug_string(From) + " into=" +
+                            binarysub::debug_string(Into) +
+                            " detail=" + TraceDetail);
+      return false;
+    }
+    if (Result && Coexist) {
+      Tx.rollback();
+      if (JournalOpen) {
+        rollbackMergeJournalTransaction();
+        JournalOpen = false;
+      }
+      ++MergeLocalConflicts;
+      ++MergeLocalRetries;
+      // The merged variables are restored by the rollback; redo the same merge
+      // with the store->load coupling suppressed for this attempt.
+      Context.suppressStoreToLoad = true;
+      beginMergeJournalTransaction();
+      JournalOpen = MergeJournalEnabled;
+      Result = binarysub::merge_variable_into(From, Into, MergeObserver,
+                                              &Context);
+    } else {
+      Tx.commit();
+    }
+  } else {
+    beginMergeJournalTransaction();
+    JournalOpen = MergeJournalEnabled;
+    Result = binarysub::merge_variable_into(From, Into, MergeObserver,
+                                            ContextPtr);
+  }
+  if (!Result) {
+    if (JournalOpen) {
+      rollbackMergeJournalTransaction();
+      JournalOpen = false;
+    }
+    emitTypeRecoveryTrace("[merge-policy:" + Policy.str() +
+                          ":skip] from=" + binarysub::debug_string(From) +
+                          " into=" + binarysub::debug_string(Into) +
+                          " reason=" + Result.error().msg +
+                          " detail=" + TraceDetail);
+    return false;
+  }
+  for (const auto &[Lhs, Rhs] : PNDiffUnifies) {
+    maybeUnifyPNDiffTypeVariablePair(Lhs, Rhs);
+  }
+
+  std::vector<std::pair<SimpleType, std::vector<ExtValuePtr>>> RootsToMove;
+  for (const auto &Ent : V2N.rev()) {
+    auto Root = binarysub::resolve_variable(Ent.first);
+    if (Root && Root.get() == From.get()) {
+      RootsToMove.push_back({Ent.first, Ent.second});
+    }
+  }
+  std::vector<ExtValuePtr> MovedValues;
+  for (const auto &[_, Values] : RootsToMove) {
+    MovedValues.insert(MovedValues.end(), Values.begin(), Values.end());
+  }
+
+  emitMergeTrace(Policy, From, Into, MovedValues);
+  if (MergeEval) {
+    MergeEval->observeValueMapMerge(From, Into, MovedValues);
+  }
+  for (const auto &[Root, _] : RootsToMove) {
+    V2N.merge(Root, Into);
+  }
+  auto FieldFollowups =
+      collectStructPtrFieldFollowupMergeCandidatesForMergedOwner(Into);
+  FollowupSink.insert(FollowupSink.end(), FieldFollowups.begin(),
+                      FieldFollowups.end());
+  if (JournalOpen) {
+    commitMergeJournalTransaction();
+    JournalOpen = false;
+  }
+  emitTypeRecoveryTrace("[merge-policy:" + Policy.str() +
+                        "] from=" + binarysub::debug_string(From) +
+                        " into=" + binarysub::debug_string(Into) +
+                        " detail=" + TraceDetail);
+  return true;
+}
+
+const ExtValuePtr *
+ConstraintsGenerator::getVariableExternalValue(SimpleType Ty) const {
+  Ty = binarysub::resolve_variable(Ty);
+  auto *Var = Ty ? Ty->getAsVariableState() : nullptr;
+  if (Var == nullptr || Var->externalHandle == nullptr) {
+    return nullptr;
+  }
+  return static_cast<const ExtValuePtr *>(Var->externalHandle);
+}
+
+void ConstraintsGenerator::attachExternalValueHandle(SimpleType Ty,
+                                                     const ExtValuePtr &Val) {
+  Ty = binarysub::resolve_variable(Ty);
+  auto *Var = Ty ? Ty->getAsVariableState() : nullptr;
+  if (Var == nullptr || Var->externalHandle != nullptr) {
+    return;
+  }
+  Var->externalHandle = getPNIValue(Val);
+}
+
+llvm::Function *ConstraintsGenerator::getExtValueFunction(
+    const ExtValuePtr &Val) const {
+  return extValueFunctionFree(Val);
+}
+
+
+void ConstraintsGenerator::emitFunctionConstraintStats() const {
+  std::map<llvm::Function *, std::pair<size_t, size_t>> NodesEdges;
+  std::map<llvm::Function *, size_t> SelfRefs;
+  std::map<llvm::Function *, size_t> MaxBounds;
+  for (auto &Entry : V2N) {
+    llvm::Function *F = getExtValueFunction(Entry.first);
+    if (F == nullptr) {
+      continue;
+    }
+    SimpleType Ty = binarysub::resolve_variable(Entry.second);
+    auto *Var = Ty ? Ty->getAsVariableState() : nullptr;
+    if (Var == nullptr) {
+      continue;
+    }
+    size_t Edges = Var->lowerBounds.size() + Var->upperBounds.size();
+    auto &P = NodesEdges[F];
+    ++P.first;
+    P.second += Edges;
+    size_t Self = 0;
+    for (const auto &B : Var->lowerBounds) {
+      if (binarysub::resolve_variable(B).get() == Ty.get()) {
+        ++Self;
+      }
+    }
+    for (const auto &B : Var->upperBounds) {
+      if (binarysub::resolve_variable(B).get() == Ty.get()) {
+        ++Self;
+      }
+    }
+    SelfRefs[F] += Self;
+    MaxBounds[F] = std::max(MaxBounds[F], Edges);
+  }
+  std::vector<std::pair<llvm::Function *, size_t>> Order;
+  for (auto &E : NodesEdges) {
+    Order.emplace_back(E.first, E.second.first);
+  }
+  std::sort(Order.begin(), Order.end(),
+            [](const auto &A, const auto &B) { return A.second > B.second; });
+  llvm::errs() << "Info: constraint stats for SCC " << Name
+               << " (funcs=" << NodesEdges.size() << "):\n";
+  for (auto &[F, Nodes] : Order) {
+    auto &P = NodesEdges[F];
+    llvm::errs() << "  func=" << F->getName() << " nodes=" << P.first
+                 << " edges=" << P.second << " self_ref=" << SelfRefs[F]
+                 << " max_bounds=" << MaxBounds[F] << "\n";
+  }
+}
+
+// ---- Stack-region marking (experiment, see the header) -------------------
+const llvm::AllocaInst *
+ConstraintsGenerator::frameOwnerOfValue(const llvm::Value *V) const {
+  if (V == nullptr) {
+    return nullptr;
+  }
+  if (auto It = FrameOwnerCache.find(V); It != FrameOwnerCache.end()) {
+    return It->second;
+  }
+  // The __microsub2_opaque_call_ADDR stubs this hook used to specialise no
+  // longer exist: an arity-mismatched direct call is lifted as a real call
+  // (missing arguments become poison, extra ones are dropped), so there is
+  // no body-less call artifact left to share an object argument for.
+  // A named stack variable is an object of its own: the lifter marks the GEP
+  // that defines it (and only that GEP).  Passing "&local" to a function is a
+  // correct transfer of that object, so a marked lvar must not be treated as
+  // "the frame region".  NOTDEC_FRAME_MARK_INCLUDES_LVARS=1 restores the coarse
+  // behaviour where every frame-derived value counts as the region itself.
+  if (!FrameMarkIncludesLvars) {
+    if (auto *Inst = llvm::dyn_cast<llvm::Instruction>(V)) {
+      if (Inst->getMetadata("microsub2.lvar.id") != nullptr) {
+        FrameOwnerCache[V] = nullptr;
+        return nullptr;
+      }
+    }
+  }
+  const llvm::AllocaInst *Owner = nullptr;
+  if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(V)) {
+    if (Alloca->getName().starts_with("frame")) {
+      Owner = Alloca;
+    }
+  }
+  if (Owner == nullptr) {
+    const llvm::Value *Base = nullptr;
+    auto TransparentBase = [](unsigned Opcode,
+                              const llvm::Value *Op0) -> const llvm::Value * {
+      if (Op0 == nullptr) {
+        return nullptr;
+      }
+      if (Opcode == llvm::Instruction::BitCast ||
+          Opcode == llvm::Instruction::PtrToInt ||
+          Opcode == llvm::Instruction::IntToPtr ||
+          Opcode == llvm::Instruction::AddrSpaceCast ||
+          Opcode == llvm::Instruction::GetElementPtr) {
+        return Op0;
+      }
+      return nullptr;
+    };
+    if (auto *Inst = llvm::dyn_cast<llvm::Instruction>(V)) {
+      Base = TransparentBase(Inst->getOpcode(),
+                             Inst->getNumOperands() > 0 ? Inst->getOperand(0)
+                                                        : nullptr);
+    } else if (auto *CE = llvm::dyn_cast<llvm::ConstantExpr>(V)) {
+      Base = TransparentBase(CE->getOpcode(),
+                             CE->getNumOperands() > 0 ? CE->getOperand(0)
+                                                      : nullptr);
+    }
+    if (Base != nullptr) {
+      Owner = frameOwnerOfValue(Base);
+    }
+  }
+  FrameOwnerCache[V] = Owner;
+  return Owner;
+}
+
+ConstraintsGenerator::AddressOrigin
+ConstraintsGenerator::addressOriginOfValue(const llvm::Value *V) const {
+  if (V == nullptr) {
+    return AddressOrigin::Unknown;
+  }
+  if (auto *Inst = llvm::dyn_cast<llvm::Instruction>(V)) {
+    if (Inst->getMetadata("microsub2.lvar.id") != nullptr) {
+      return AddressOrigin::Object;
+    }
+  }
+  if (auto *Alloca = llvm::dyn_cast<llvm::AllocaInst>(V)) {
+    return Alloca->getName().starts_with("frame") ? AddressOrigin::Frame
+                                                  : AddressOrigin::Object;
+  }
+  if (llvm::isa<llvm::GlobalValue>(V) || llvm::isa<llvm::Argument>(V) ||
+      llvm::isa<llvm::Function>(V)) {
+    return AddressOrigin::Object;
+  }
+  const llvm::Value *Base = nullptr;
+  auto TransparentBase = [](unsigned Opcode,
+                            const llvm::Value *Op0) -> const llvm::Value * {
+    if (Op0 == nullptr) {
+      return nullptr;
+    }
+    if (Opcode == llvm::Instruction::BitCast ||
+        Opcode == llvm::Instruction::PtrToInt ||
+        Opcode == llvm::Instruction::IntToPtr ||
+        Opcode == llvm::Instruction::AddrSpaceCast ||
+        Opcode == llvm::Instruction::GetElementPtr) {
+      return Op0;
+    }
+    return nullptr;
+  };
+  if (auto *Inst = llvm::dyn_cast<llvm::Instruction>(V)) {
+    Base = TransparentBase(Inst->getOpcode(),
+                           Inst->getNumOperands() > 0 ? Inst->getOperand(0)
+                                                      : nullptr);
+  } else if (auto *CE = llvm::dyn_cast<llvm::ConstantExpr>(V)) {
+    Base = TransparentBase(CE->getOpcode(),
+                           CE->getNumOperands() > 0 ? CE->getOperand(0)
+                                                    : nullptr);
+  }
+  if (Base == nullptr) {
+    return AddressOrigin::Unknown;
+  }
+  return addressOriginOfValue(Base);
+}
+
+std::optional<std::set<const llvm::AllocaInst *>>
+ConstraintsGenerator::frameOwnersOfNode(SimpleType Ty) const {
+  Ty = binarysub::resolve_variable(Ty);
+  if (Ty == nullptr) {
+    return std::nullopt;
+  }
+  const auto &Rev = V2N.rev();
+  auto It = Rev.find(Ty);
+  if (It == Rev.end()) {
+    return std::nullopt;
+  }
+  std::set<const llvm::AllocaInst *> Owners;
+  for (const auto &Val : It->second) {
+    const llvm::Value *V = extValueAsValue(Val);
+    if (V == nullptr) {
+      continue;
+    }
+    if (const auto *Owner = frameOwnerOfValue(V)) {
+      Owners.insert(Owner);
+      continue;
+    }
+    // Relaxed classification: a value whose address cannot be attributed to a
+    // known object makes the whole node "unknown", so it can neither count as
+    // provably-non-frame nor introduce an owner.
+    if (FrameVetoKnownObjectOnly &&
+        addressOriginOfValue(V) == AddressOrigin::Unknown) {
+      return std::nullopt;
+    }
+  }
+  return Owners;
+}
+
+// Diagnostic (event stream, site "frame-veto"): the two nodes that a veto
+// would block, with the values behind each side and which of them is the
+// frame-derived one.  Answers "which merge was refused, and was it a bad value
+// poisoning an otherwise legitimate merge".
+bool frameVetoDiagEnabled() {
+  return binarysub::event_log_enabled(binarysub::EventSource::Frontend,
+                                      "frame-veto");
+}
+
+void ConstraintsGenerator::dumpFrameVetoSide(const char *Tag,
+                                             SimpleType Ty) const {
+  Ty = binarysub::resolve_variable(Ty);
+  std::string Extra = std::string("stage=") + Tag + " owners=";
+  auto Owners = frameOwnersOfNode(Ty);
+  if (!Owners.has_value()) {
+    Extra += "unknown";
+  } else if (Owners->empty()) {
+    Extra += "none";
+  } else {
+    for (const auto *Alloca : *Owners) {
+      Extra += Alloca->getName().str() + ",";
+    }
+  }
+  Extra += " values=";
+  const auto &Rev = V2N.rev();
+  auto It = Ty != nullptr ? Rev.find(Ty) : Rev.end();
+  std::size_t Shown = 0;
+  if (It != Rev.end()) {
+    for (const auto &Val : It->second) {
+      if (Shown >= 6) {
+        Extra += " +" + std::to_string(It->second.size() - Shown);
+        break;
+      }
+      const llvm::Value *V = extValueAsValue(Val);
+      Extra += toStableString(Val);
+      if (V != nullptr && frameOwnerOfValue(V) != nullptr) {
+        Extra += "(FRAME)";
+      }
+      Extra += " ";
+      ++Shown;
+    }
+  }
+  binarysub::event_log(binarysub::EventSource::Frontend, "frame-veto", Ty,
+                       nullptr, Extra);
+}
+
+bool ConstraintsGenerator::frameMergeVeto(SimpleType LHS, SimpleType RHS,
+                                          const char **Why) const {
+  if (!FrameNoNonFrameMerge && !FrameNoCrossFunctionMerge) {
+    return false;
+  }
+  const bool Diag = frameVetoDiagEnabled();
+  if (Diag) {
+    dumpFrameVetoSide("try-LHS", LHS);
+    dumpFrameVetoSide("try-RHS", RHS);
+  }
+  auto Left = frameOwnersOfNode(LHS);
+  auto Right = frameOwnersOfNode(RHS);
+  return frameMergeVetoWithOwners(Left, Right, Why, LHS, RHS);
+}
+
+// 20261010-157：策略合并的 frame 守卫判据。事件两侧恰好一侧是 frame 派生
+// 时返回 true；没有值记录的节点按“非 frame”处理。
+bool ConstraintsGenerator::isFrameCrossMerge(
+    const binarysub::MergeEvent &Event) const {
+  ++FramePolicyMergeAttempts;
+  auto IsFrame = [this](const SimpleType &Ty) {
+    auto Owners = frameOwnersOfNode(Ty);
+    return Owners.has_value() && !Owners->empty();
+  };
+  return IsFrame(Event.from) != IsFrame(Event.into);
+}
+
+// 20261013-159: "provably addresses a stack region" for one solver node.
+bool ConstraintsGenerator::isFrameDerivedNode(SimpleType Ty) const {
+  auto Owners = frameOwnersOfNode(Ty);
+  return Owners.has_value() && !Owners->empty();
+}
+
+// 20261013-159 诊断：前端每装一条与 frame 派生节点相关的约束就打印一次，
+// 带上被访问的 IR 指令，用来看“frame 与参数之间的关系是谁装的”。
+void ConstraintsGenerator::traceFrameRelatedEdge(const char *Site,
+                                                 SimpleType LHS,
+                                                 SimpleType RHS) const {
+  auto *LV = LHS ? LHS->getAsVariableState() : nullptr;
+  auto *RV = RHS ? RHS->getAsVariableState() : nullptr;
+  if (LV == nullptr && RV == nullptr) {
+    return;
+  }
+  const bool LFrame = LV != nullptr && isFrameDerivedNode(LHS);
+  const bool RFrame = RV != nullptr && isFrameDerivedNode(RHS);
+  if (!LFrame && !RFrame) {
+    return;
+  }
+  ++FrameEdgeTraces;
+  if (FrameEdgeStderr) {
+    auto Short = [](SimpleType T) {
+      std::string S = T ? binarysub::debug_string(T) : std::string("<null>");
+      if (S.size() > 70) {
+        S.resize(70);
+      }
+      return S;
+    };
+    llvm::errs() << "[frame-edge] site=" << Site
+                 << " ir_derived=" << (InsideIRVisit ? 1 : 0) << " lvl="
+                 << (LV != nullptr ? LV->level : RV->level)
+                 << " frame-side=" << (LFrame ? "L" : "R") << " lhs=vs#"
+                 << (LV != nullptr ? LV->id : 0) << "(" << Short(LHS)
+                 << ") rhs=vs#" << (RV != nullptr ? RV->id : 0) << "("
+                 << Short(RHS) << ") inst=";
+    if (CurrentVisitedInstruction != nullptr) {
+      CurrentVisitedInstruction->print(llvm::errs());
+    } else {
+      llvm::errs() << "<none>";
+    }
+    llvm::errs() << "\n";
+    if (FrameEdgeTraceBacktrace) {
+      void *Frames[32];
+      const int Count = backtrace(Frames, 32);
+      backtrace_symbols_fd(Frames, Count, 2);
+    }
+  }
+  if (FrameEdgeSink) {
+    std::string Inst = "<none>";
+    if (CurrentVisitedInstruction != nullptr) {
+      std::string Text;
+      llvm::raw_string_ostream OS(Text);
+      CurrentVisitedInstruction->print(OS);
+      OS.flush();
+      Inst = Text;
+    }
+    std::string Extra =
+        "ir_derived=" + std::to_string(InsideIRVisit ? 1 : 0) + " lvl=" +
+        std::to_string(LV != nullptr ? LV->level : RV->level) +
+        " frame_side=" + (LFrame ? "L" : "R") + " inst=" + Inst;
+    binarysub::event_log(binarysub::EventSource::Frame, "frame-edge", LHS, RHS,
+                         Extra);
+  }
+}
+
+bool ConstraintsGenerator::frameMergeVetoWithOwners(
+    const std::optional<std::set<const llvm::AllocaInst *>> &Left,
+    const std::optional<std::set<const llvm::AllocaInst *>> &Right,
+    const char **Why, SimpleType LHS, SimpleType RHS) const {
+  if (!FrameNoNonFrameMerge && !FrameNoCrossFunctionMerge) {
+    return false;
+  }
+  const bool Diag = frameVetoDiagEnabled();
+  if (FrameNoNonFrameMerge) {
+    const bool LeftFrame = Left && !Left->empty();
+    const bool RightFrame = Right && !Right->empty();
+    if ((LeftFrame && Right.has_value() && !RightFrame) ||
+        (RightFrame && Left.has_value() && !LeftFrame)) {
+      ++FrameVetoNonFrame;
+      if (Diag) {
+        binarysub::event_log(binarysub::EventSource::Frontend, "frame-veto",
+                             LHS, RHS,
+                             "decision=veto reason=frame-region-vs-non-frame-region");
+      }
+      if (Why != nullptr) {
+        *Why = "frame-region-vs-non-frame-region";
+      }
+      return true;
+    }
+    // Diagnostic only: one side is a stack region and the other side has no
+    // value bookkeeping at all, so the rule above cannot tell whether it is an
+    // unrelated object.  Counts how often the guard stays silent for that
+    // reason; see microsub2/logs/20260930-65-record-merge-frame-veto-explained.md.
+    if ((LeftFrame && !Right.has_value()) ||
+        (RightFrame && !Left.has_value())) {
+      ++FrameVetoUnknownSide;
+    }
+  }
+  if (FrameNoCrossFunctionMerge && Left && Right && !Left->empty() &&
+      !Right->empty() && *Left != *Right) {
+    ++FrameVetoCrossFunction;
+    if (Why != nullptr) {
+      *Why = "frame-regions-of-different-functions";
+    }
+    return true;
+  }
+  return false;
+}
+
+void ConstraintsGenerator::attachSharedNodeOwner(SimpleType Ty,
+                                                const ExtValuePtr &Val) {
+  attachExternalValueHandle(Ty, Val);
+  if (binarysub::env_flag("NOTDEC_POLY_MONO_DIAG")) {
+    auto *Owner = getVariableOwningFunction(Ty);
+    llvm::errs() << "[poly-mono-owner] shared node owned by "
+                 << (Owner != nullptr ? Owner->getName().str()
+                                      : std::string("<none>"))
+                 << "\n";
+  }
+}
+
+void ConstraintsGenerator::collectSharedNodeSiblings(SimpleType Shared,
+                                                     llvm::Value *Actual) {
+  if (Shared == nullptr || Actual == nullptr) {
+    return;
+  }
+  const llvm::Value *Base = llvm::getUnderlyingObject(Actual);
+  // Derive the owning function directly: this value may be a constant (e.g.
+  // &default_tuning), and ExtValuePtr requires a user for canonicalization.
+  llvm::Function *Caller = nullptr;
+  if (auto *I = llvm::dyn_cast<llvm::Instruction>(Actual)) {
+    Caller = const_cast<llvm::Function *>(I->getFunction());
+  } else if (auto *A = llvm::dyn_cast<llvm::Argument>(Actual)) {
+    Caller = A->getParent();
+  }
+  if (Base == nullptr || Caller == nullptr) {
+    return;
+  }
+  std::size_t Collected = 0;
+  std::size_t SameObject = 0;
+  std::size_t Cands = 0;
+  std::size_t NoNode = 0;
+  std::size_t GateRejected = 0;
+  for (auto &BB : *Caller) {
+    for (auto &I : BB) {
+      auto *Call = llvm::dyn_cast<llvm::CallBase>(&I);
+      if (Call == nullptr) {
+        continue;
+      }
+      for (unsigned Arg = 0; Arg < Call->arg_size(); ++Arg) {
+        llvm::Value *Operand = Call->getArgOperand(Arg);
+        if (llvm::getUnderlyingObject(Operand) != Base) {
+          continue;
+        }
+        ++SameObject;
+        SimpleType Other = getNodeOrNull(getExtValuePtr(Operand, Call, Arg));
+        if (Other == nullptr) {
+          ++NoNode;
+          continue;
+        }
+        Other = binarysub::resolve_variable(Other);
+        if (Other == nullptr || Other.get() == Shared.get()) {
+          continue;
+        }
+        ++Cands;
+        // Reuse the policy's own gate: same level, same size, struct-pointer
+        // evidence on both sides, and both variables owned by this caller.
+        auto ShouldMerge = shouldMergeSameFunctionStructPtrSubtype(Shared, Other);
+        if (!ShouldMerge || !ShouldMerge.value()) {
+          ++GateRejected;
+          continue;
+        }
+        // Two same-level variable nodes connected in both directions end up in
+        // one merge class (see addRemapType), which is what carries the members
+        // only the other call paths of the object touch.
+        addSubtype(Shared, Other);
+        addSubtype(Other, Shared);
+        ++Collected;
+      }
+    }
+  }
+  if (binarysub::env_flag("NOTDEC_POLY_MONO_DIAG")) {
+    llvm::errs() << "[poly-mono-collect] " << Caller->getName()
+                 << " base=" << Base << " same_object_operands=" << SameObject
+                 << " no_node=" << NoNode << " candidates=" << Cands
+                 << " gate_rejected=" << GateRejected
+                 << " collected=" << Collected << "\n";
+  }
+}
+
+llvm::Function *
+ConstraintsGenerator::getVariableOwningFunction(SimpleType Ty) const {
+  const auto *Val = getVariableExternalValue(Ty);
+  if (Val == nullptr) {
+    return nullptr;
+  }
+  return getExtValueFunction(*Val);
+}
+
+binarysub::expected<bool, binarysub::Error>
+ConstraintsGenerator::shouldMergeSameFunctionStructPtrSubtype(
+    SimpleType LHS, SimpleType RHS) const {
+  ++LocalSubtypeHookChecks;
+  LHS = binarysub::resolve_variable(LHS);
+  RHS = binarysub::resolve_variable(RHS);
+  auto *LHSVar = LHS ? LHS->getAsVariableState() : nullptr;
+  auto *RHSVar = RHS ? RHS->getAsVariableState() : nullptr;
+  if (LHSVar == nullptr || RHSVar == nullptr || LHS.get() == RHS.get()) {
+    return false;
+  }
+  if (LHSVar->level != RHSVar->level || LHSVar->size != RHSVar->size) {
+    return false;
+  }
+  if (frameMergeVeto(LHS, RHS)) {
+    return false;
+  }
+  ++LocalSubtypeBasicCandidates;
+
+  // 20261010-155 隐式子类型消融（只对 SCC0/lvl==0 生效）：数据流关系本身
+  // 就是合并判据。同 level/同 size 且两端 owner 都在本 generator 的 SCC
+  // 集合内就合并，不再要求同函数，也不再要求 pointer-like / struct 证据。
+  // 没有 owner 的节点（全局、实例化摘要副本、常量）保持 baseline 的
+  // 子类型路径。frame veto 与 level/size 检查仍然在上方生效。开关关闭时
+  // 这一分支不执行，下面的路径与顺序与 baseline 完全一致。
+  if (implicitSubtypeAblationActive()) {
+    auto *AblationLHSFunc = getVariableOwningFunction(LHS);
+    auto *AblationRHSFunc = getVariableOwningFunction(RHS);
+    if (AblationLHSFunc == nullptr || AblationRHSFunc == nullptr ||
+        SCCs.count(AblationLHSFunc) == 0 ||
+        SCCs.count(AblationRHSFunc) == 0) {
+      return false;
+    }
+    ++LocalSubtypeAccepted;
+    return true;
+  }
+
+  if (LocalSubtypeMode != LocalSubtypeMergeMode::AllLocal &&
+      LHSVar->size != PointerSize) {
+    return false;
+  }
+  // Most variable edges connect values owned by different functions. Reject
+  // those before walking record fields, which can be large after propagation.
+  auto *LHSFunc = getVariableOwningFunction(LHS);
+  auto *RHSFunc = getVariableOwningFunction(RHS);
+  if (LHSFunc == nullptr || RHSFunc == nullptr || LHSFunc != RHSFunc) {
+    return false;
+  }
+  ++LocalSubtypeSameFunctionCandidates;
+  // 20261021-195 experiment aid: see mergeVetoValuePatterns().
+  {
+    const bool LVeto = mergeVetoValueMatch(LHS);
+    const bool RVeto = mergeVetoValueMatch(RHS);
+    if (mergeVetoNeedsBothSides() ? (LVeto && RVeto) : (LVeto || RVeto)) {
+      ++MergeVetoValueRefused;
+      return false;
+    }
+  }
+  // 20261021-187: per-function merge-policy scope (NOTDEC_MERGE_SCOPE_*).
+  // The pair is already known to share this function, so the function name is
+  // the whole match key.  "skip" refuses the same-fn-struct-ptr merge (the
+  // same-level-varvar-hook / bound-evidence-rescan entry); "strict" forces the round-one evidence gate on it even when
+  // NOTDEC_TWO_ROUND_MERGE=0.
+  const bool ScopeMatched =
+      mergeScopeMatchesFunction(LHSFunc, MergeScopePolicy::LocalSubtype);
+  if (ScopeMatched && mergeScopeSkipFor(MergeScopePolicy::LocalSubtype)) {
+    ++MergeScopeSkips;
+    if (mergeFunctionScopeConfig().Diag) {
+      // Log 195: the pair alone is not enough to tell a legitimate sharing from
+      // an implicit-+0 view, so print the IR values each side stands for.
+      auto Values = [this](SimpleType Ty) {
+        std::string Out;
+        const auto &Rev = V2N.rev();
+        auto It = Ty != nullptr ? Rev.find(Ty) : Rev.end();
+        if (It == Rev.end()) {
+          return std::string("<none>");
+        }
+        std::size_t N = 0;
+        for (const auto &Val : It->second) {
+          if (N++ >= 4) {
+            Out += ",+";
+            break;
+          }
+          if (!Out.empty()) {
+            Out += ",";
+          }
+          Out += toStableString(Val);
+        }
+        return Out;
+      };
+      // NOTDEC_MERGE_SCOPE_DIAG_FIELDS=1 adds the raw field labels (including
+      // dynamic strides and negative offsets) of both sides: the pair whose
+      // union breaks array recovery shows up here as two different anchors.
+      auto Fields = [this](SimpleType Ty) {
+        std::string Out;
+        auto *Var = Ty ? binarysub::resolve_variable(Ty)->getAsVariableState()
+                       : nullptr;
+        if (Var == nullptr) {
+          return std::string("<none>");
+        }
+        std::set<std::string> Names;
+        auto Collect = [&](const std::vector<SimpleType> &Bounds) {
+          for (const auto &Bound : Bounds) {
+            auto Resolved = binarysub::resolve_variable(Bound);
+            auto *Mem = Resolved ? Resolved->getAsTMemObject() : nullptr;
+            if (Mem == nullptr) {
+              continue;
+            }
+            for (const auto &[FieldName, FieldTy] : Mem->fields) {
+              Names.insert(FieldName);
+            }
+          }
+        };
+        Collect(Var->lowerBounds);
+        Collect(Var->upperBounds);
+        std::size_t N = 0;
+        for (const auto &Name : Names) {
+          if (N++ >= 8) {
+            Out += ",...";
+            break;
+          }
+          if (!Out.empty()) {
+            Out += ",";
+          }
+          Out += Name;
+        }
+        return Out.empty() ? std::string("<none>") : Out;
+      };
+      llvm::errs() << "[merge-scope] skip policy=local-subtype func="
+                   << LHSFunc->getName() << " lhs=vs#" << LHSVar->id << "=["
+                   << Values(LHS) << "] rhs=vs#" << RHSVar->id << "=["
+                   << Values(RHS) << "]";
+      if (binarysub::env_flag("NOTDEC_MERGE_SCOPE_DIAG_FIELDS")) {
+        llvm::errs() << " lhs.fields={" << Fields(LHS) << "} rhs.fields={"
+                     << Fields(RHS) << "}";
+      }
+      llvm::errs() << "\n";
+    }
+    return false;
+  }
+  const bool ScopeStrict =
+      ScopeMatched && mergeScopeStrictFor(MergeScopePolicy::LocalSubtype);
+  // 20261017-160：同函数这一维的零点。同函数、同 level、同 size 的对一律不
+  // 走这条合并路径，有向边照旧由 constrain 加上（调用方在钩子返回 false 时
+  // 落回"加 lower/upper bound"）。只作用于这条策略路径：求解器的 reverse_edge
+  // 合并是"两个方向都已经有边"逼出来的等价，属于类型推理规则本身，不受影响。
+  if (LocalSubtypeMode == LocalSubtypeMergeMode::None) {
+    ++LocalSubtypeRefusedNoLocalMode;
+    return false;
+  }
+  if (LocalSubtypeMode == LocalSubtypeMergeMode::AllLocal) {
+    ++LocalSubtypeAccepted;
+    return true;
+  }
+  if (!hasPointerLikeEvidence(LHS) || !hasPointerLikeEvidence(RHS)) {
+    return false;
+  }
+  ++LocalSubtypePointerCandidates;
+  if (LocalSubtypeMode == LocalSubtypeMergeMode::Pointer) {
+    ++LocalSubtypeAccepted;
+    return true;
+  }
+  if (!hasStructPointerEvidence(LHS) && !hasStructPointerEvidence(RHS)) {
+    return false;
+  }
+  if (ScopeStrict) {
+    ++MergeScopeStrictGates;
+  }
+  if (!roundOneMergeAllowed(LHS, RHS, ScopeStrict)) {
+    if (ScopeStrict) {
+      ++MergeScopeStrictRefused;
+    }
+    return false;
+  }
+  ++LocalSubtypeAccepted;
+  return true;
+}
+
+binarysub::expected<void, binarysub::Error>
+ConstraintsGenerator::queueLocalSubtypeMerges(
+    SimpleType Var, const binarysub::EnqueueMergeFn &EnqueueMerge) const {
+  Var = binarysub::resolve_variable(Var);
+  auto *VarState = Var ? Var->getAsVariableState() : nullptr;
+  if (VarState == nullptr) {
+    return binarysub::expected<void, binarysub::Error>{};
+  }
+
+  // A node can get pointer/struct evidence after the variable-variable edge
+  // was already processed. Scan direct variable neighbors only when the
+  // caller has established that a relevant evidence transition occurred.
+  auto TryQueue =
+      [&](SimpleType Other) -> binarysub::expected<void, binarysub::Error> {
+    // Diagnostic: NOTDEC_WATCH ids + site=hook traces which variable neighbour
+    // the evidence-upgrade hook merges into which (reason policy_auxiliary).
+    // The hook is called for a non-variable bound, but it scans both bound
+    // vectors. Reject those entries before root resolution; only variable
+    // neighbors can trigger the same-function merge policy.
+    if (!Other || !Other->isVariableState()) {
+      return binarysub::expected<void, binarysub::Error>{};
+    }
+    Other = binarysub::resolve_variable(Other);
+    auto *OtherState = Other ? Other->getAsVariableState() : nullptr;
+    if (OtherState == nullptr || Other.get() == Var.get()) {
+      return binarysub::expected<void, binarysub::Error>{};
+    }
+    auto ShouldMerge = shouldMergeSameFunctionStructPtrSubtype(Var, Other);
+    if (!ShouldMerge) {
+      return binarysub::unexpected<binarysub::Error>(ShouldMerge.error());
+    }
+    if (binarysub::event_watch_enabled("hook") &&
+        (binarysub::event_watch_matches(static_cast<long>(VarState->id)) ||
+         binarysub::event_watch_matches(static_cast<long>(OtherState->id)))) {
+      llvm::errs() << "[hook-watch] var=vs#" << VarState->id
+                   << " other=vs#" << OtherState->id
+                   << " gate=" << (ShouldMerge.value() ? 1 : 0) << "\n";
+    }
+    if (!ShouldMerge.value()) {
+      return binarysub::expected<void, binarysub::Error>{};
+    }
+
+    auto From = VarState->id <= OtherState->id ? Other : Var;
+    auto Into = VarState->id <= OtherState->id ? Var : Other;
+    EnqueueMerge(From, Into);
+    return binarysub::expected<void, binarysub::Error>{};
+  };
+
+  for (const auto &Lower : VarState->lowerBounds) {
+    if (!Lower || !Lower->isVariableState()) {
+      continue;
+    }
+    if (auto Result = TryQueue(Lower); !Result) {
+      return Result;
+    }
+  }
+  for (const auto &Upper : VarState->upperBounds) {
+    if (!Upper || !Upper->isVariableState()) {
+      continue;
+    }
+    if (auto Result = TryQueue(Upper); !Result) {
+      return Result;
+    }
+  }
+  return binarysub::expected<void, binarysub::Error>{};
+}
+
+} // namespace notdec::mlsub

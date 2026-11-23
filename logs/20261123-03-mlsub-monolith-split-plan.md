@@ -198,3 +198,19 @@ Phase 1 结果：`MLsubSupport.cpp` 4048 行 → 拆成
 - `ConstraintsGenerator.cpp` 2660 → 1748 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 8 步：merge scope / frame veto → ConstraintsGeneratorMergeScope.cpp
+
+- 两段合并策略主流程（`mergeScopeMatchesFunction`..`mergeVetoValueMatch`，
+  `tryMergeVariablesForPolicy`..`queueLocalSubtypeMerges`）共 1039 行移到
+  `ConstraintsGeneratorMergeScope.cpp`：merge scope 开关、决策 veto、frame veto、
+  同函数结构指针策略与局部子类型队列。
+- 新 TU 需要 `using namespace cg_detail;`（合并范围配置在
+  `ConstraintsGeneratorSupport.cpp` 的 `cg_detail` 里）。
+- `ConstraintsGenerator.cpp` 1748 → 709 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+Phase 2 结果：`ConstraintsGenerator.cpp` 3362 行 → 709 行，拆出
+`MergeList`(527) / `ValueIndex`(343) / `FieldMerge`(934) / `MergeScope`(1039)，
+另有既有的 `Merge.cpp`(2022) 和 `Support.cpp`(336)。
