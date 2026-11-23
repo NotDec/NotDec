@@ -230,3 +230,19 @@ Phase 2 结果：`ConstraintsGenerator.cpp` 3362 行 → 709 行，拆出
 
 备注（操作教训）：`touch` 过一次不存在的目标文件会让空 TU 编过、掩盖问题；
 拆分脚本必须先断言源文件存在再 touch。
+
+### 第 10 步（暂缓）：call-slot 与 call-interface 的再拆分
+
+- 尝试把 `applyTransactionalCallSlotMergePolicy`（945 行）搬到独立 TU，失败：
+  它和调用方共用 9 个 call-slot 结构体（`CallSlotMergeEntry`、`CallSlotMergeGroup`、
+  `CallFunctionMergePlan`、`CallFormalSlotLabel`、`CallSlotMergeRoot`、
+  `PreparedCallSlotMergeGroup`、`PendingCallPolicyMerge`、`PendingPNDiffUnify`、
+  `PendingCallMergeEffects`），这些结构体定义在原 `.cpp` 里。
+- 已回退该尝试，`ConstraintsGeneratorMerge.cpp` 保持 1645 行（call-slot +
+  call-interface 一个 TU，职责一致）。
+- 后续要做需要先建 `include/notdec/TypeRecovery/mlsub/CallSlotMerge.h` 承接这 9 个
+  结构体（和 Phase 1 的"抽内部头"同一套路）。
+
+## Phase 4：MLsubRecovery.cpp（3884 行）
+
+（待追加）
