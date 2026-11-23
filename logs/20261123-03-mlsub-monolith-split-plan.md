@@ -297,3 +297,11 @@ Phase 4 中间结果：`MLsubRecovery.cpp` 3884 → 2611 行，拆出
 - `MLsubRecovery.cpp` 1999 → 1307 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 16 步：genTypes → MLsubGenTypes.cpp
+
+- `ConstraintsGenerator::genTypes`（417 行单函数）移到 `MLsubGenTypes.cpp`：
+  建 HType 上下文、逐 SCC 求解、生成 AST 类型。
+- `MLsubRecovery.cpp` 1307 → 890 行。
+
+验证：小样例与 fortune 四件套逐字节一致。
