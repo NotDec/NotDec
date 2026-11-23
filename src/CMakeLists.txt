@@ -52,6 +52,7 @@ add_library(notdec-typerecovery STATIC
 	TypeRecovery/mlsub/MLsubOverrides.cpp
 	TypeRecovery/mlsub/MLsubPolyEvidence.cpp
 	TypeRecovery/mlsub/MLsubTypeOutput.cpp
+	TypeRecovery/mlsub/MLsubBottomUp.cpp
 	TypeRecovery/mlsub/MLsubVisitor.cpp
 	TypeRecovery/mlsub/MLsubCheckpointConfig.cpp
 	TypeRecovery/mlsub/MergeList.cpp

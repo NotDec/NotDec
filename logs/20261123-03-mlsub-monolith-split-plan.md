@@ -281,3 +281,11 @@ Phase 4 中间结果：`MLsubRecovery.cpp` 3884 → 2611 行，拆出
 剩余主要是 pipeline 主体：`runImpl`/`bottomUpPhase`/`genTypes`/`genASTTypes`/
 `prepareSCC` 和 `loadMergeList`，其中 `bottomUpPhase`(593) 与 `prepareSCC`(691)
 是超长单函数，只能整体移动。
+
+### 第 14 步：bottom-up 阶段 → MLsubBottomUp.cpp
+
+- `MLsubRecovery::bottomUpPhase`（595 行单函数）和它唯一的匿名辅助
+  `escapeNonAsciiForJson` 移到 `MLsubBottomUp.cpp`。
+- `MLsubRecovery.cpp` 2611 → 1999 行。
+
+验证：小样例与 fortune 四件套逐字节一致。
