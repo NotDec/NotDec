@@ -289,3 +289,11 @@ Phase 4 中间结果：`MLsubRecovery.cpp` 3884 → 2611 行，拆出
 - `MLsubRecovery.cpp` 2611 → 1999 行。
 
 验证：小样例与 fortune 四件套逐字节一致。
+
+### 第 15 步：SCC 准备 → MLsubPrepareSCC.cpp
+
+- `ConstraintsGenerator::prepareSCC`（692 行单函数）整段移到
+  `MLsubPrepareSCC.cpp`。
+- `MLsubRecovery.cpp` 1999 → 1307 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
