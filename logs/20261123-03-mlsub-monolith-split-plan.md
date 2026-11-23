@@ -331,3 +331,13 @@ emitTRInput/genASTTypes/solveAndLowerTypes）。
 - `MLsubVisitor.cpp` 2459 → 990 行，拆出 `MLsubVisitorStorage.cpp`（约 1480 行）。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 19 步：PNDiff/GEP 辅助 → PNDiffSupport.cpp
+
+- `getPNDiffLLVMValue` 起、`lowerConstantExprGEPAddress` 止（含三个
+  `fail*` 出口，379 行）移到 `PNDiffSupport.cpp`。
+- 三个 `fail*`（failExtraConstraints/failPolyPolicy/failPNDiffPolicy）被剩余的
+  加载代码使用，声明补进 `MLsubInternal.h`、定义留在 PNDiffSupport.cpp。
+- `MLsubSemanticInputs.cpp` 2264 → 1885 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。

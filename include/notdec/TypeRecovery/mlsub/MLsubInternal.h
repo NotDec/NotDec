@@ -42,6 +42,14 @@
 
 namespace notdec::mlsub {
 
+// 用户输入错误的统一出口（打印后 exit(1)，不 dump core）。定义在
+// PNDiffSupport.cpp，语义输入加载与覆盖校验共用。
+[[noreturn]] void failExtraConstraints(llvm::StringRef Path,
+                                       llvm::StringRef Message);
+[[noreturn]] void failPolyPolicy(llvm::StringRef Path, llvm::StringRef Message);
+[[noreturn]] void failPNDiffPolicy(llvm::StringRef Path,
+                                   llvm::StringRef Message);
+
 // 事件日志/合并策略共用的小工具：从 ExtValuePtr 取所属函数、事件 owner 名字、
 // 判断外部值是否是带类型的指针。定义在 ConstraintsGeneratorSupport.cpp。
 llvm::Function *getFunctionFromLLVMValue(llvm::Value *Value);
