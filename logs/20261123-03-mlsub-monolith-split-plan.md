@@ -174,3 +174,13 @@ Phase 1 结果：`MLsubSupport.cpp` 4048 行 → 拆成
   journal 事务。这一段不依赖那四个 static。
 
 验证：小样例与 fortune 四件套逐字节一致；构建通过。
+
+### 第 6 步：access/别名索引 → ConstraintsGeneratorValueIndex.cpp
+
+- `addAccessCapability` 起、`getOrCreateStorageField` 止（260 行）移到
+  `ConstraintsGeneratorValueIndex.cpp`：指针访问 capability、调用参数地址、
+  deferred ptr-add 物化、store 记录、常量内存字段、storage 字段。
+  这一段不依赖那四个 static 辅助。
+- `ConstraintsGenerator.cpp` 2920 → 2660 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
