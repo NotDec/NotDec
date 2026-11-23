@@ -1,0 +1,126 @@
+# mlsub 巨文件拆分
+
+## 用户原始 prompt
+
+> 文件太大的问题，还可以怎么拆分吗？
+
+> 这套代码由你来负责，做什么、怎么搭都由你决定，以后也由我来继续维护。从这个角度来考虑的话，你推荐怎么拆？启动一个goal拆一下吧
+
+## 目标
+
+把类型恢复侧（`src/TypeRecovery/mlsub/`）和 llvm2c 侧剩下的巨文件按职责拆成独立编译单元，
+让"约束生成 / 合并策略 / 语义输入 / 报告输出 / 流水线"几条线能由不同的人或 agent 并行修改，
+同时用逐字节输出对比保证只是纯移动。
+
+范围与顺序（按收益/风险比）：
+
+1. `src/TypeRecovery/mlsub/MLsubSupport.cpp`（4048 行）
+2. `src/TypeRecovery/mlsub/ConstraintsGenerator.cpp`（3362 行）
+3. `src/TypeRecovery/mlsub/ConstraintsGeneratorMerge.cpp`（2022 行）
+4. `src/TypeRecovery/mlsub/MLsubRecovery.cpp`（3884 行）
+5. `include/notdec/TypeRecovery/mlsub/ConstraintsGenerator.h`（1653 行，头文件瘦身）
+6. 本轮不做：llvm2c 的 `PhoenixStructurer` / `SAILRDeoptimization` / `BodyBuilder`
+   （它们要在独立 worktree 里拆，避免主树反复重编 clang 消费端）
+
+## 现状与切法
+
+### MLsubSupport.cpp（4048 行）
+
+按前缀和调用簇已经能分出五块：
+
+| 行区间 | 内容 | 去向 |
+| --- | --- | --- |
+| 80–370 | GenTypes/BottomUp 计时、RSS、平均核数 | `MLsubTiming.cpp` |
+| 374–504 | poly/PNDiff policy 覆盖开关、builtin 多态函数表 | `PolyMarking.cpp` |
+| 504–930 | PNDiff 偏移区间匹配、指令格式化、allocator 表 | `PNDiffSupport.cpp` |
+| 925–1292 | `loadPolyPolicyConfig` / `loadPNDiffPolicyConfig` + JSON 路径工具 | `SemanticInputs.cpp` |
+| 1292–1745 | override arch/类型名格式化、JSON 写出小工具 | `SemanticInputs.cpp` |
+| 1745–2823 | `loadOverrideFileImpl`（summary/signature 校验与注入） | `SemanticInputs.cpp` |
+| 2823–3001 | `writeCallSlotMergeDecisions` / `writeLocalSubtypeMergeStats` | `ReportWriters.cpp` |
+| 3001–3376 | 类型根标签、trace 文本、PNDiff 状态格式化 | `ReportWriters.cpp` |
+| 3376–4048 | allocator/pointer 判定、trace emit | `MLsubHelpers.cpp` |
+
+### ConstraintsGenerator.cpp（3362 行）
+
+| 行区间 | 内容 | 去向 |
+| --- | --- | --- |
+| 84–392 | `createFunctionNodes` / `run` / merge scope 判定 | `ConstraintsGraph.cpp` |
+| 413–702 | `configureConstraintContext`（约束 hook 安装） | `ConstraintsGraph.cpp` |
+| 702–1320 | `tryMergeVariablesForPolicy`、frame veto | `MergePolicies.cpp` |
+| 1320–2074 | 结构指针证据 | `MergePolicies.cpp` |
+| 2074–2439 | field follow-up / two-round 合并 | `MergePolicies.cpp` |
+| 2439–2590 | access capability / call arg 记录 | `ValueIndex.cpp` |
+| 2590–3362 | ptr-add 物化、PNDiff unify、SimpleType 转换 | `PNDiffBridge.cpp` + `ValueIndex.cpp` |
+
+### ConstraintsGeneratorMerge.cpp（2022 行）
+
+按策略拆：`CallSlotMerge.cpp`、`StructSlotMerge.cpp`、`TwoRoundMerge.cpp`、
+`FieldFollowupMerge.cpp`，共用逻辑留 `MergePolicyCommon.cpp`。
+
+### MLsubRecovery.cpp（3884 行）
+
+| 行区间 | 内容 | 去向 |
+| --- | --- | --- |
+| 105–430 | `runImpl` / `run` / 语义输入装载入口 | `MLsubPipeline.cpp` |
+| 430–1050 | malloc wrapper 识别、builtin 多态标记 | `PolyMarking.cpp` |
+| 1050–1524 | summary/signature/PNDiff/extra 覆盖应用 | `SummaryOverrides.cpp` |
+| 1524–1582 | `loadMergeList` | `MergeListIO.cpp` |
+| 1582–2633 | `bottomUpPhase`（横跨 1000 行，先不动） | 留 `MLsubPipeline.cpp` |
+| 2633–2800 | `genASTTypes` | `TypeOutput.cpp` |
+| 2801–3884 | `solveAndLowerTypes` / `prepareSCC` / SimpleType 转换 | `TypeOutput.cpp` |
+
+`bottomUpPhase` 是横跨千行的单一函数，本轮不做函数内拆分，只把它留在 pipeline 文件里。
+
+### ConstraintsGenerator.h（1653 行）
+
+嵌套类型（`InstantiationProvenance`、`MergeListGroup`、`MergeJournalEntry` 等）拆到
+`ConstraintsGeneratorTypes.h`；`ConstraintsGenerator` 自身的状态字段用 pimpl 或按
+"graph/merge/value-index" 分组成子结构，减少头文件扇出。
+
+## 纪律
+
+1. **纯移动**：不改逻辑、不改顺序；先抽内部头承接原来的 `static` 辅助函数，再移动。
+2. **每步一提交**，验证跑三组：
+   - `cmake --build build --target notdec -j 16`（改动文件先 `touch`，避免 ninja 秒级时间戳漏编）
+   - `ctest --test-dir build -j 16`（基线 51/53，两个既有失败）
+   - fortune 四件套逐字节：`/tmp/split-baseline/{ValueTypes,ValueHTypes,ImportantHTypes,VarOrigins}.txt`
+     和 `/tmp/base-case/`（`10_BottomUp1.ll` 的 workdir）
+3. 一次只拆一个文件；拆完检查 include 扇出。
+4. 不拆 vendored 的 `ASTPrinter/{Stmt,Type}Printer.cpp`（需要和 clang 上游 diff）。
+
+## 风险
+
+- 巨文件里有大量 `static` 辅助函数被多个簇共用：先统计调用关系，要么随主簇移动，要么提升到
+  内部头（`MLsubInternal.h` 已有，可扩展）。
+- 移动后 include 变多，全量构建变慢：可接受，增量构建和并行编辑收益更大。
+- `bottomUpPhase`、`loadOverrideFileImpl` 这类超长单函数只能整体移动，不能真正拆细。
+
+## 验证基线
+
+- fortune（`/sn640/notdec-interactive/fortune`，`make list` 后）：
+  `ValueTypes 31e8c703…`、`ValueHTypes ccbcc3bd…`、`ImportantHTypes 7bf2a73c…`、
+  `VarOrigins efadd29b…`
+- 小样例 `test/type-recovery/llvm-ir/cases/10_BottomUp1.ll`（`-g --work-dir=/tmp/base-case`）
+  四件套：`38db8756…`、`90351463…`、`cf4bb393…`、`2694c204…`
+
+## 实现记录
+
+### 第 1 步：MLsubSupport.cpp → MLsubTiming.cpp
+
+- 移动 `MLsubSupport.cpp` 的计时/统计块（`ActiveBottomUpTimingContext`、
+  `timevalToUs`、`currentProcessCpuTime`、`finishGenTypesPhase`、
+  `addGenTypesPhaseTiming`、`recordBottomUpSubphase`、`finishBottomUpPhase`、
+  `addBottomUpTiming`、`formatAverageCores`、`printBottomUpTimingFields`、
+  `hasBottomUpSubphaseTiming` 等，229 行）到
+  `src/TypeRecovery/mlsub/MLsubTiming.cpp`。
+- 这些符号原本就声明在 `MLsubInternal.h`，纯移动不需要新头；新 TU 需要
+  `binarysub/binarysub-core.h`、`binarysub/binarysub.h`、`<llvm/IR/Operator.h>`
+  才能展开 `MLsubInternal.h` 里的类型。
+- `src/CMakeLists.txt` 增加 `TypeRecovery/mlsub/MLsubTiming.cpp`。
+
+验证：
+
+- `cmake --build build --target notdec -j 16` 通过。
+- 小样例 `10_BottomUp1.ll` 四件套与 `/tmp/base-case` 逐字节一致。
+- fortune（list 模式）四件套与 `/tmp/split-baseline` 逐字节一致。
+- `ctest -j 16` 51/53（`structuring-smoke`、`sailr-bench2-migration` 既有失败）。
