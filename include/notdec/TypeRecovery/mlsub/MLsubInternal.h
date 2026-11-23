@@ -41,6 +41,13 @@
 #include "notdec-backends/Core/ExtValuePtr.h"
 
 namespace notdec::mlsub {
+// 稳定标签渲染：把 ExtValuePtr 渲染成值标签（可选缓存）；报告写出和 trace
+// 入口共用，定义在 MLsubReports.cpp。
+std::string formatExtValueMappingLabel(ExtValuePtr Value,
+                                       ExtValueLabelCache *Cache = nullptr);
+std::string formatExtValueList(const std::set<ExtValuePtr> &Values,
+                               ExtValueLabelCache *Cache);
+
 
 using GenTypesClock = std::chrono::steady_clock;
 

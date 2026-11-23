@@ -135,3 +135,15 @@
 - `MLsubSupport.cpp` 3819 → 1642 行；`src/CMakeLists.txt` 增加新文件。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 3 步：MLsubSupport.cpp → MLsubIRHelpers.cpp
+
+- 尾部 `isGenericAllocatorName` 起、`emitTypeRecoveryTrace` 止（671 行）移到
+  `src/TypeRecovery/mlsub/MLsubIRHelpers.cpp`：allocator wrapper 识别
+  （`MallocWrapperUseChecker`）、指针形状/空指针判定、返回可达性、trace 入口。
+- 跨 TU 需要 `formatExtValueMappingLabel` / `formatExtValueList`，把声明补到
+  `MLsubInternal.h`，并删掉 `MLsubSupport.cpp` 里带默认参数的旧前置声明
+  （否则默认参数重复）。
+- `MLsubSupport.cpp` 1642 → 968 行；新增 `MLsubIRHelpers.cpp` 759 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
