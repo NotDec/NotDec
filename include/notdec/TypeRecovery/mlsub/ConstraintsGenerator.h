@@ -54,6 +54,7 @@
 #include "binarysub/binarysub-core.h"
 #include "notdec-backends/Core/HTypeResult.h"
 #include "notdec-backends/Core/ExtValuePtr.h"
+#include "notdec/TypeRecovery/mlsub/ConstraintsGeneratorTypes.h"
 #include "notdec-llvm2c/Interface/ValueNamer.h"
 
 namespace notdec::mlsub {
@@ -86,11 +87,6 @@ bool diagEnabled(llvm::StringRef Name);
 // caller generator; a process-wide store lets both sides use the same
 // (original value selector, callsite stack) key without threading a pointer
 // through every SCC.  MLsubRecovery clears it at the start of each run.
-struct InstantiationProvenance {
-  std::map<MergeListMember, const binarysub::TypeNode *> ByRef;
-  std::map<const binarysub::TypeNode *, std::vector<MergeListMember>> ByNode;
-  std::size_t Collisions = 0;
-};
 InstantiationProvenance &instantiationProvenance();
 
 struct ConstraintsGenerator {
@@ -120,13 +116,7 @@ struct ConstraintsGenerator {
   // argument/return slots used by the later merge policy.  Keeping both lets us
   // preserve the old subtype relation exactly, but delay every call relation
   // until instruction visiting has collected all local layout evidence.
-  struct DeferredCallConstraint {
-    llvm::CallBase *Call = nullptr;
-    llvm::Function *Target = nullptr;
-    SimpleType SubtypeLHS = nullptr;
-    SimpleType ActualFunc = nullptr;
-    SimpleType FormalFunc = nullptr;
-  };
+  using DeferredCallConstraint = ::notdec::mlsub::DeferredCallConstraint;
   std::vector<DeferredCallConstraint> DeferredCallConstraints;
   std::set<ExtValuePtr> ContraVariantValues;
   std::set<ExtValuePtr> SnapshotContraVariantValues;
@@ -139,13 +129,7 @@ struct ConstraintsGenerator {
   // Late merge candidates.  They are collected while visiting IR, then applied
   // after pointer/type evidence has been generated so the policy can stay
   // conservative.
-  struct ReturnValueMergeCandidate {
-    llvm::ReturnInst *Return = nullptr;
-    llvm::CallBase *Call = nullptr;
-    llvm::Function *Target = nullptr;
-    SimpleType Operand = nullptr;
-    SimpleType FunctionReturn = nullptr;
-  };
+  using ReturnValueMergeCandidate = ::notdec::mlsub::ReturnValueMergeCandidate;
   std::vector<ReturnValueMergeCandidate> ReturnValueMergeCandidates;
   bool EnablePNDiffTypeVariableClosureUnification = true;
   std::ostream *TraceStream = nullptr;
@@ -180,12 +164,7 @@ struct ConstraintsGenerator {
   // that no local access reaches.  It isolates the cross-call pattern in
   // Figure 1(a) without changing unrelated layout evidence.
   bool CallArgOffsetCut = false;
-  struct DeferredPtrAdd {
-    ExtValuePtr Base;
-    ExtValuePtr Result;
-    OffsetRange Off;
-    std::string Origin;
-  };
+  using DeferredPtrAdd = ::notdec::mlsub::DeferredPtrAdd;
   std::map<ExtValuePtr, std::vector<DeferredPtrAdd>> DeferredPtrAdds;
   // addRemapType() says two values denote the same address (casts and all-zero
   // GEPs).  Keep the alias both ways so an access can use either side.
@@ -219,63 +198,28 @@ struct ConstraintsGenerator {
   // Pair of struct-pointer contents stored in the same pointer slot.  The
   // policy only merges targets after both already look like struct pointers, so
   // scalar pointers and byte buffers stay separate.
-  struct StructPtrSlotMergeCandidate {
-    SimpleType Pointer;
-    SimpleType FromTarget;
-    SimpleType IntoTarget;
-    unsigned AccessSize = 0;
-  };
+  using StructPtrSlotMergeCandidate = ::notdec::mlsub::StructPtrSlotMergeCandidate;
 
   // One-level struct field evidence on a pointer-sized variable.  We only use
   // direct record fields on the variable bounds and never recurse into field
   // types here.
-  struct StructFieldSlice {
-    uint64_t Offset = 0;
-    uint64_t SizeBytes = 0;
-    bool operator<(const StructFieldSlice &Other) const {
-      return std::tie(Offset, SizeBytes) <
-             std::tie(Other.Offset, Other.SizeBytes);
-    }
-  };
+  using StructFieldSlice = ::notdec::mlsub::StructFieldSlice;
 
   // Follow-up merge after two owner struct pointers are merged.  If both owners
   // have a struct-pointer member at the same offset, the member nodes should be
   // considered the same recursive field entry as well.
-  struct StructFieldFollowupMergeCandidate {
-    SimpleType FromOwner = nullptr;
-    SimpleType IntoOwner = nullptr;
-    uint64_t Offset = 0;
-    SimpleType FromFieldTarget = nullptr;
-    SimpleType IntoFieldTarget = nullptr;
-  };
+  using StructFieldFollowupMergeCandidate = ::notdec::mlsub::StructFieldFollowupMergeCandidate;
   std::vector<StructFieldFollowupMergeCandidate>
       StructFieldFollowupMergeCandidates;
 
-  struct CallArgStructPtrMergeCandidate {
-    llvm::CallBase *Call = nullptr;
-    llvm::Function *Target = nullptr;
-    unsigned ArgIndex = 0;
-    SimpleType ActualArg = nullptr;
-    SimpleType FormalArg = nullptr;
-  };
+  using CallArgStructPtrMergeCandidate = ::notdec::mlsub::CallArgStructPtrMergeCandidate;
   std::vector<CallArgStructPtrMergeCandidate> CallArgStructPtrMergeCandidates;
 
   // Snapshot one whole formal-slot decision before later policies can change
   // its roots.  Entries retain every callsite/return point in the group, while
   // Roots retain the layouts and per-root actions used for the all-or-nothing
   // check.  MLsubRecovery writes these records only when a workdir is enabled.
-  struct CallSlotMergeDecision {
-    std::uint64_t TransactionId = 0;
-    std::string Target;
-    std::string Policy;
-    std::string Decision;
-    std::string Reason;
-    std::string Formal;
-    std::size_t TouchedNodes = 0;
-    std::vector<std::string> Entries;
-    std::vector<std::string> Roots;
-    std::vector<std::string> RecursiveMerges;
-  };
+  using CallSlotMergeDecision = ::notdec::mlsub::CallSlotMergeDecision;
   std::vector<CallSlotMergeDecision> CallSlotMergeDecisions;
   std::uint64_t NextCallMergeTransactionId = 1;
 
@@ -416,11 +360,7 @@ struct ConstraintsGenerator {
   // as a merge list and replayed before constraints.  Reverse-edge merges are
   // deliberately excluded.  A transaction stack keeps speculative call-slot
   // plans out of the exported list when they roll back.
-  struct MergeJournalEntry {
-    SimpleType From;
-    SimpleType Into;
-    binarysub::MergeOrigin Origin = binarysub::MergeOrigin::HostMergeCall;
-  };
+  using MergeJournalEntry = ::notdec::mlsub::MergeJournalEntry;
   bool MergeJournalEnabled = false;
   // Diagnostic counters indexed by binarysub::MergeOrigin.  These include
   // recursive and reverse-edge merges; the journal itself also keeps every
@@ -462,10 +402,7 @@ struct ConstraintsGenerator {
   // them.  This is the only supported merge timing.
   bool ListMode = false;
   std::vector<ResolvedMergeGroup> MergeGroups;
-  struct ListMergeGroupState {
-    SimpleType Representative = nullptr;
-    std::size_t ResolvedMembers = 0;
-  };
+  using ListMergeGroupState = ::notdec::mlsub::ListMergeGroupState;
   std::vector<ListMergeGroupState> MergeGroupStates;
   std::map<MergeListMember, std::vector<std::size_t>>
       PendingInstantiatedMerges;
@@ -1584,68 +1521,7 @@ protected:
   // After visiting each instruction, it must be assigned a type variable.
   // Often visitor will immediately add a subtype constraint. If the primitive
   // type is final, then it will directly map as the known type.
-  class MLsubVisitor : public llvm::InstVisitor<MLsubVisitor> {
-    ConstraintsGenerator &cg;
-    // defer phi node constraints
-    std::vector<llvm::PHINode *> phiNodes;
-
-  public:
-    MLsubVisitor(ConstraintsGenerator &cg) : cg(cg) {}
-
-    // Bring the base class's visit(Function&)/visit(BasicBlock&) overloads back
-    // into scope; the derived visit(Instruction&) below would otherwise hide
-    // them.
-    using llvm::InstVisitor<MLsubVisitor>::visit;
-
-    // Every instruction goes through this entry point (InstVisitor CRTP), so it
-    // marks the window in which constraints are IR-derived.
-    void visit(llvm::Instruction &I) {
-      const bool Saved = cg.InsideIRVisit;
-      llvm::Instruction *SavedInst = cg.CurrentVisitedInstruction;
-      cg.InsideIRVisit = true;
-      cg.CurrentVisitedInstruction = &I;
-      llvm::InstVisitor<MLsubVisitor>::visit(I);
-      cg.CurrentVisitedInstruction = SavedInst;
-      cg.InsideIRVisit = Saved;
-    }
-
-    static bool isHeapAllocationCall(llvm::CallBase &I);
-    static bool shouldIgnoreRuntimeCall(llvm::CallBase &I);
-    bool handleEVMMarkerCall(llvm::CallBase &I);
-    void addEVMRuntimeSemanticConstraints(llvm::CallBase &I);
-    bool handleIntrinsicCall(llvm::CallBase &I);
-    // overloaded visit functions
-    void visitExtractValueInst(llvm::ExtractValueInst &I);
-    void visitInsertValueInst(llvm::InsertValueInst &I);
-    void visitCastInst(llvm::CastInst &I);
-    void visitCallBase(llvm::CallBase &I);
-    void visitReturnInst(llvm::ReturnInst &I);
-    void visitPHINode(llvm::PHINode &I);
-    void visitLoadInst(llvm::LoadInst &I);
-    void visitStoreInst(llvm::StoreInst &I);
-    void visitAllocaInst(llvm::AllocaInst &I);
-    void visitGetElementPtrInst(llvm::GetElementPtrInst &I);
-    void visitICmpInst(llvm::ICmpInst &I);
-    void visitSelectInst(llvm::SelectInst &I);
-
-    void visitAdd(llvm::BinaryOperator &I);
-    void visitSub(llvm::BinaryOperator &I);
-
-    // handle sth like
-    // 1. Alignment/ Use lowest bits in pointer: And %x, 0xfffffff0.
-    // 2. set lowest bits in the pointer: Or %x, 0x7
-    void visitAnd(llvm::BinaryOperator &I);
-    void visitOr(llvm::BinaryOperator &I);
-
-    // ignore control flow related instructions
-    void visitUnreachableInst(llvm::UnreachableInst &I) {}
-    void visitBranchInst(llvm::BranchInst &I) {}
-    void visitSwitchInst(llvm::SwitchInst &I) {}
-
-    void handlePHINodes();
-    // use opTypes to handle other insts.
-    void visitInstruction(llvm::Instruction &I);
-  };
+  class MLsubVisitor;
 };
 
 } // namespace notdec::mlsub

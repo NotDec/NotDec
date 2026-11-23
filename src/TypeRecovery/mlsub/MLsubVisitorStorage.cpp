@@ -4,6 +4,7 @@
 #include <llvm/Analysis/ValueTracking.h>
 #include "Passes/evm/support/PatternHelpers.h"
 #include "notdec/TypeRecovery/mlsub/ConstraintsGenerator.h"
+#include "notdec/TypeRecovery/mlsub/MLsubVisitorImpl.h"
 #include "notdec/TypeRecovery/mlsub/MLsubRecovery.h"
 #include "Utils/CallGraphDotInfo.h"
 #include "binarysub/LogDir.h"

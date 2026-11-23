@@ -3,13 +3,18 @@
 
 // Declarations shared by the translation units that implement one MLsub
 // recovery run.  The helpers here used to be file-local in the single
-// MLsubGenerator.cpp; they are grouped as:
-//   - MLsubSupport.cpp: diagnostics/timing, override and extra-constraint
-//     document loading, workdir report writers.
-//   - ConstraintsGenerator.cpp: per-SCC constraint generation and merge
-//     policies.
-//   - MLsubRecovery.cpp: recovery driver, summaries, SCC preparation.
-//   - MLsubVisitor.cpp: IR visitor and EVM runtime semantics.
+// MLsubGenerator.cpp; the implementation is now split by responsibility
+// (see logs/20261123-03-mlsub-monolith-split-plan.md for the mapping):
+//   - MLsubTiming.cpp: phase timing and CPU/RSS statistics.
+//   - MLsubSemanticInputs.cpp / MLsubOverrides.cpp / MLsubPolicyConfig.cpp:
+//     semantic documents, summary/signature overrides, poly/PNDiff policy files.
+//   - PNDiffSupport.cpp / MLsubIRHelpers.cpp: PNDiff/GEP and IR value helpers.
+//   - ConstraintsGenerator*.cpp: per-SCC constraint generation and the merge
+//     policies (call-slot, struct-slot, field, merge scope, merge list).
+//   - MLsubRecovery.cpp / MLsubBottomUp.cpp / MLsubGenTypes.cpp /
+//     MLsubPrepareSCC.cpp: the recovery driver.
+//   - MLsubVisitor*.cpp: IR visitor, EVM runtime and storage semantics.
+//   - MLsubReports.cpp: workdir report writers.
 // Everything in this header is internal to the type-recovery library; it is not
 // a public API and may change with the implementation.
 
