@@ -3022,11 +3022,11 @@ void ConstraintsGenerator::mergeListPair(SimpleType From, SimpleType To) {
   auto *ToVar = ToRoot->getAsVariableState();
   if (FromVar == nullptr || ToVar == nullptr) {
     llvm::errs() << "Error: merge-list target is not a type variable\n";
-    std::abort();
+    std::exit(1);
   }
   if (FromVar->level != ToVar->level || FromVar->size != ToVar->size) {
     llvm::errs() << "Error: merge-list group crosses level or size\n";
-    std::abort();
+    std::exit(1);
   }
 
   binarysub::ConstraintContext Context;
@@ -3041,7 +3041,7 @@ void ConstraintsGenerator::mergeListPair(SimpleType From, SimpleType To) {
   if (!Result) {
     llvm::errs() << "Error: merge-list merge failed: " << Result.error().msg
                  << "\n";
-    std::abort();
+    std::exit(1);
   }
   for (const auto &[Lhs, Rhs] : PNDiffUnifies) {
     maybeUnifyPNDiffTypeVariablePair(Lhs, Rhs);
@@ -3066,18 +3066,18 @@ void ConstraintsGenerator::applyPreMergeGroups() {
           std::get_if<HeapObject>(&Value) != nullptr) {
         llvm::errs() << "Error: this merge-list selector kind is not supported "
                         "yet (constant address / stack object / heap object)\n";
-        std::abort();
+        std::exit(1);
       }
       auto *Owner = getExtValueFunction(Value);
       if (Owner != nullptr && SCCs.count(Owner) == 0) {
         llvm::errs() << "Error: merge-list value belongs to "
                      << Owner->getName() << ", outside this analysis unit\n";
-        std::abort();
+        std::exit(1);
       }
       auto Node = getOrInsertNode(Value);
       if (!Node || !Node->isVariableState()) {
         llvm::errs() << "Error: merge-list target is not a type variable\n";
-        std::abort();
+        std::exit(1);
       }
       auto Root = binarysub::resolve_variable(Node);
       if (std::find(Roots.begin(), Roots.end(), Root) == Roots.end()) {
@@ -3091,14 +3091,14 @@ void ConstraintsGenerator::applyPreMergeGroups() {
     auto *First = Roots.front()->getAsVariableState();
     if (First == nullptr) {
       llvm::errs() << "Error: merge-list group contains a non-variable\n";
-      std::abort();
+      std::exit(1);
     }
     for (const auto &Root : Roots) {
       auto *Var = Root->getAsVariableState();
       if (Var == nullptr || Var->level != First->level ||
           Var->size != First->size) {
         llvm::errs() << "Error: merge-list group crosses level or size\n";
-        std::abort();
+        std::exit(1);
       }
     }
     SimpleType Rep = Roots.front();
@@ -3116,7 +3116,7 @@ void ConstraintsGenerator::applyPreMergeGroups() {
       if (!Var->lowerBounds.empty() || !Var->upperBounds.empty()) {
         llvm::errs() << "Error: merge-list target already has bounds; "
                         "pre-merge must run before constraints\n";
-        std::abort();
+        std::exit(1);
       }
       mergeListPair(Root, Rep);
       ++MergedPairs;
@@ -3162,7 +3162,7 @@ void ConstraintsGenerator::applyPendingInstantiatedMerge(
         RepVar->level != TargetVar->level ||
         RepVar->size != TargetVar->size) {
       llvm::errs() << "Error: merge-list group crosses level or size\n";
-      std::abort();
+      std::exit(1);
     }
     if (TargetVar->id < RepVar->id) {
       mergeListPair(Rep, TargetRoot);

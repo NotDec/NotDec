@@ -1525,7 +1525,7 @@ void MLsubRecovery::loadMergeList() {
   std::string Error;
   if (!readMergeList(MergeListPath, List, Error)) {
     llvm::errs() << "Error: " << Error << "\n";
-    std::abort();
+    std::exit(1);
   }
 
   std::vector<ValueSelector> Selectors;
@@ -1533,7 +1533,7 @@ void MLsubRecovery::loadMergeList() {
     if (Group.unit.empty()) {
       llvm::errs() << "Error: merge-list group '" << Group.id
                    << "' has no unit; regenerate it with --emit-merge-list\n";
-      std::abort();
+      std::exit(1);
     }
     for (const MergeListMember &Member : Group.members) {
       Selectors.push_back(Member.Value);
@@ -1543,7 +1543,7 @@ void MLsubRecovery::loadMergeList() {
   std::vector<ExtValuePtr> Resolved;
   if (!tryResolveValueSelectors(Mod, Selectors, Resolved, Error)) {
     llvm::errs() << "Error: " << Error << "\n";
-    std::abort();
+    std::exit(1);
   }
 
   std::set<std::string> KnownUnits;
@@ -1568,7 +1568,7 @@ void MLsubRecovery::loadMergeList() {
     if (KnownUnits.count(Group.unit) == 0) {
       llvm::errs() << "Error: merge-list group '" << Group.id
                    << "' names unknown unit '" << Group.unit << "'\n";
-      std::abort();
+      std::exit(1);
     }
     MergeGroupsByUnit[Group.unit].push_back(std::move(ResolvedGroup));
   }

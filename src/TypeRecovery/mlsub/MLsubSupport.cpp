@@ -1,4 +1,6 @@
 
+#include <cstdlib>
+
 #include <llvm/Support/MemoryBuffer.h>
 #include <llvm/Bitcode/BitcodeWriter.h>
 #include <llvm/Analysis/ValueTracking.h>
@@ -843,7 +845,9 @@ bool lowerConstantExprGEPAddress(ConstraintsGenerator &CG, llvm::Value *Ptr,
     llvm::errs() << " at " << Path;
   }
   llvm::errs() << ": " << Message << "\n";
-  std::abort();
+  // User input error: exit cleanly instead of dumping core in an
+  // interactive loop.
+  std::exit(1);
 }
 
 [[noreturn]] void failExtraConstraints(llvm::StringRef Path,
@@ -853,7 +857,9 @@ bool lowerConstantExprGEPAddress(ConstraintsGenerator &CG, llvm::Value *Ptr,
     llvm::errs() << " at " << Path;
   }
   llvm::errs() << ": " << Message << "\n";
-  std::abort();
+  // User input error: exit cleanly instead of dumping core in an
+  // interactive loop.
+  std::exit(1);
 }
 
 [[noreturn]] void failPolyPolicy(llvm::StringRef Path,
@@ -863,7 +869,9 @@ bool lowerConstantExprGEPAddress(ConstraintsGenerator &CG, llvm::Value *Ptr,
     llvm::errs() << " at " << Path;
   }
   llvm::errs() << ": " << Message << "\n";
-  std::abort();
+  // User input error: exit cleanly instead of dumping core in an
+  // interactive loop.
+  std::exit(1);
 }
 
 [[noreturn]] void failPNDiffPolicy(llvm::StringRef Path,
@@ -873,7 +881,9 @@ bool lowerConstantExprGEPAddress(ConstraintsGenerator &CG, llvm::Value *Ptr,
     llvm::errs() << " at " << Path;
   }
   llvm::errs() << ": " << Message << "\n";
-  std::abort();
+  // User input error: exit cleanly instead of dumping core in an
+  // interactive loop.
+  std::exit(1);
 }
 
 const llvm::json::Object &requireObject(const llvm::json::Value &Value,
@@ -2190,6 +2200,8 @@ void loadOverrideFileImpl(llvm::Module &M, const char *Path,
     failSignatureOverride("<root>", "missing object field 'functions'");
   }
 
+  std::size_t MissingOverrideFunctions = 0;
+  llvm::SmallVector<std::string, 3> MissingOverrideSamples;
   for (const auto &Ent : *Functions) {
     std::string FuncPath = appendJSONPath("functions", Ent.first);
     const auto &Spec = requireObject(Ent.second, FuncPath);
@@ -2199,8 +2211,12 @@ void loadOverrideFileImpl(llvm::Module &M, const char *Path,
 
     auto *Func = M.getFunction(Ent.first);
     if (Func == nullptr) {
-      llvm::errs() << "Warning: MLsub " << Kind
-                   << " override function not found: " << Ent.first << "\n";
+      // An override file usually lists library functions the module does not
+      // contain; one warning per entry drowns the interactive log.
+      ++MissingOverrideFunctions;
+      if (MissingOverrideSamples.size() < 3) {
+        MissingOverrideSamples.push_back(Ent.first.str());
+      }
       continue;
     }
 
@@ -2301,6 +2317,12 @@ void loadOverrideFileImpl(llvm::Module &M, const char *Path,
     assert(DocFunctions != nullptr);
     (*DocFunctions)[Ent.first] = Ent.second;
     Funcs.insert(Func);
+  }
+  if (MissingOverrideFunctions != 0) {
+    llvm::errs() << "Warning: MLsub " << Kind << " override: "
+                 << MissingOverrideFunctions
+                 << " function(s) not present in this module (first: "
+                 << llvm::join(MissingOverrideSamples, ", ") << ")\n";
   }
 }
 

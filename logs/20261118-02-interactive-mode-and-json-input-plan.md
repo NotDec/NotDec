@@ -561,3 +561,29 @@ reverse-edge、recursive 都只是同一等价类里的边，不再区分。List
 - 原“只记录 top-level、recursive 可重算”的方案被本节取代。
 - 不再需要 `NOTDEC_MERGE_JOURNAL_INCLUDE_REVERSE` 这类分事件类别的导出
   开关；列表就是等价类。
+
+## 2026-11-23 追加：交互式接口冒烟测试与错误路径收尾
+
+在 `/sn640/notdec-interactive/fortune` 上跑通整条工作流（prepare/truth/auto/
+list/truth-list/compare/catalog/decompile/overlay）后，修掉两处交互体验问题：
+
+- 语义输入文件的校验错误（`failSignatureOverride`/`failExtraConstraints`/
+  `failPolyPolicy`/`failPNDiffPolicy`）和 merge-list 校验错误（`loadMergeList`、
+  `mergeListPair`、`applyPreMergeGroups`、`applyPendingInstantiatedMerge`）
+  原来是打印后 `std::abort()`，交互循环里一个拼写错误就会得到 core dump 和
+  栈回溯。现在打印后 `std::exit(1)`，退出码 1、无栈回溯。
+- override 文件里“本模块没有这个函数”的 warning 原来逐条打印（fortune 每次
+  19 行），现在只保留前三个样本并在循环结束时汇总一行：
+  `Warning: MLsub summary override: 19 function(s) not present in this module
+  (first: calloc, fclose, regexec)`。
+
+验证：
+
+- `cmake --build build --target notdec -j 8` 通过。
+- `ctest -j 4`：51/53（两个既有失败不变）。
+- 非法 merge-list（把成员改成 `@NoSuchGlobal`）：退出码 1，日志以
+  `Error: value selector not found in current IR: @NoSuchGlobal` 结束，无栈回溯。
+- fortune `make round00` 退出码 0，auto/list 指标与改动前一致；`make catalog`
+  正常重生成（此前 `-o /dev/null` 被输出层拒绝，catalog 实际未更新）；
+  `make decompile` 得到 7 条命名应用、0 条诊断、`clang -fsyntax-only` 通过。
+
