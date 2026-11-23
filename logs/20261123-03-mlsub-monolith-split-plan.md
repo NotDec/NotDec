@@ -214,3 +214,19 @@ Phase 1 结果：`MLsubSupport.cpp` 4048 行 → 拆成
 Phase 2 结果：`ConstraintsGenerator.cpp` 3362 行 → 709 行，拆出
 `MergeList`(527) / `ValueIndex`(343) / `FieldMerge`(934) / `MergeScope`(1039)，
 另有既有的 `Merge.cpp`(2022) 和 `Support.cpp`(336)。
+
+## Phase 3：ConstraintsGeneratorMerge.cpp（2022 行）
+
+### 第 9 步：struct slot / load-store 合并 → ConstraintsGeneratorStructSlotMerge.cpp
+
+- 该文件由两类策略组成：call-slot（`applyTransactionalCallSlotMergePolicy`
+  起的长段，含大量 static 格式化辅助）和 struct-slot/load-store。
+- 先搬后者：`collectStructPtrSameAccessKindMergeCandidates` 起到文件尾
+  （377 行）到 `ConstraintsGeneratorStructSlotMerge.cpp`，它不依赖 call-slot 侧
+  的 static。
+- `ConstraintsGeneratorMerge.cpp` 2022 → 1645 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+备注（操作教训）：`touch` 过一次不存在的目标文件会让空 TU 编过、掩盖问题；
+拆分脚本必须先断言源文件存在再 touch。
