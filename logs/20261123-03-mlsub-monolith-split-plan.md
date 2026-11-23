@@ -319,3 +319,15 @@ Phase 4 结果：`MLsubRecovery.cpp` 3884 → 791 行，拆出
 `MLsubBottomUp.cpp`(607)、`MLsubPrepareSCC.cpp`(696)、`MLsubGenTypes.cpp`(422)、
 `MLsubPolyMarking.cpp`(104)。剩余 791 行是驱动流程（runImpl/run/语义输入装载/
 emitTRInput/genASTTypes/solveAndLowerTypes）。
+
+## Phase 5：MLsubVisitor.cpp（2459 行）
+
+### 第 18 步：EVM 存储语义 → MLsubVisitorStorage.cpp
+
+- 该文件分两块：EVM/storage 语义（`handleEVMMarkerCall` 起、
+  `addEVMRuntimeSemanticConstraints` 止，1457 行）和核心指令访问。
+- 先搬 EVM 块，连同只在这一段使用的两个 static：
+  `getUInt64Constant`、`makeEVMSemanticPrimitive`。
+- `MLsubVisitor.cpp` 2459 → 990 行，拆出 `MLsubVisitorStorage.cpp`（约 1480 行）。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
