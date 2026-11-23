@@ -147,3 +147,15 @@
 - `MLsubSupport.cpp` 1642 → 968 行；新增 `MLsubIRHelpers.cpp` 759 行。
 
 验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+### 第 4 步：MLsubSupport.cpp 更名 MLsubReports.cpp
+
+- 剩余 968 行只有报告写出（DebugInfoValueTypes / VarOrigins / call-slot 决策 /
+  local-subtype 统计 / PNDiff 警告与标注 IR）和它们共用的文本格式化，
+  `git mv` 成 `MLsubReports.cpp`，`src/CMakeLists.txt` 同步。
+
+验证：小样例与 fortune 四件套逐字节一致；构建通过。
+
+Phase 1 结果：`MLsubSupport.cpp` 4048 行 → 拆成
+`MLsubTiming.cpp`(253) + `MLsubSemanticInputs.cpp`(2264) + `MLsubIRHelpers.cpp`(759)
++ `MLsubReports.cpp`(968)。
