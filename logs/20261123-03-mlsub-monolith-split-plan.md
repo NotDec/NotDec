@@ -305,3 +305,17 @@ Phase 4 中间结果：`MLsubRecovery.cpp` 3884 → 2611 行，拆出
 - `MLsubRecovery.cpp` 1307 → 890 行。
 
 验证：小样例与 fortune 四件套逐字节一致。
+
+### 第 17 步：多态标记输入 → MLsubPolyMarking.cpp
+
+- `detectMallocWrappers` / `markBuiltinPolymorphicBufferFunctions`（99 行）移到
+  `MLsubPolyMarking.cpp`：malloc wrapper 识别、内建 C 库函数多态标记。
+- `MLsubRecovery.cpp` 890 → 791 行。
+
+验证：小样例与 fortune 四件套逐字节一致；`ctest -j 16` 51/53。
+
+Phase 4 结果：`MLsubRecovery.cpp` 3884 → 791 行，拆出
+`MLsubOverrides.cpp`(821)、`MLsubPolyEvidence.cpp`(217)、`MLsubTypeOutput.cpp`(322)、
+`MLsubBottomUp.cpp`(607)、`MLsubPrepareSCC.cpp`(696)、`MLsubGenTypes.cpp`(422)、
+`MLsubPolyMarking.cpp`(104)。剩余 791 行是驱动流程（runImpl/run/语义输入装载/
+emitTRInput/genASTTypes/solveAndLowerTypes）。
