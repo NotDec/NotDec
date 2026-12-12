@@ -145,4 +145,19 @@
 
 ## 实现日志
 
-（待确认并派发 `dsh` 执行后在此持续更新）
+### 2026-12-12：环境依赖补齐 + T1 + T2 + P1（`external/binarysub` 合成 decl 缓存）
+
+1. **环境依赖补齐（`dsh` 简单任务）**：
+   - 安装 `libtbb12`、`libtbb-dev`、`clang` (`18.1.3`)、`g++-14` (`14.2.0`)；`/sn640/NotDec/build/bin/notdec --help` 退出码 0。
+   - 全局 `git config user.name/user.email` 设为 `am009 <warrenwjk@gmail.com>`。
+2. **T1（已完成并独立复核）**：
+   - 在 `/sn640/NotDec-typerec-bench` 创建目录骨架、`README.md`、`configs/default-tr.json`、`scripts/import_from_bin2llvm_bench.py`，导入 `bench2-large/fortune`（源 run `20261209-bench2large-fortune-6134bc2`，12 函数、0 reads、sha256 `7aa07c41d556…` 一致，LLVM 22 `opt -passes=verify` 退出码 0）。
+3. **T2（已完成并独立复核）**：
+   - 在 `/sn640/NotDec-typerec-bench/scripts/` 实现 `run_tr_case.py`、`summarize_run.py`、`update_progress.py`，跑通 `bench2-large/fortune` 首轮 `auto` 基线（`runs/20261212-fortune-baseline`，`runs/latest` 已指向）并生成根 `PROGRESS.md`。
+   - 基线数据：`tr_ok=true`（1.781s），`pndiff_warns=0`，`catalog_decls=101`（70 struct + 31 union），`layout_groups=17`，`merge_groups=13`（114 members），`c_decls=101`（70/31），`c_syntax_ok=false`（8 条 `char *` 二元运算错误）。
+   - 暴露两处上游问题：① bin2llvm `out.ll` 缺少 `target triple` 导致 `PassManager.cpp:342` 落入 `Other`（脚本通过 `staged-input.ll` 临时补 `x86_64-unknown-linux-gnu`）；② `--filter-unused-definitions` 在 `ASTManager.cpp:112` `TypeRefCollector::processType` 触发 `Assertion 'false && "Unhandled Type!"'`（脚本记录 `notdec-filter-attempt.log` 并回退）。
+4. **P1（`external/binarysub` 合成 decl 缓存，已提交 `023df18`）**：
+   - 改动：`external/binarysub/include/binarysub/TypeBuilder.h`（`SyntheticDeclEntryKey`、`SyntheticRecordDecls`、`SyntheticUnionDecls`）、`external/binarysub/src/TypeBuilder.cpp`（`craftStruct` `T==nullptr && ElementScopeDepth==0` 路径与 `UnionDecl` 构造路径按 `(IsCovariant, [ValidRange,] 排序后 (Range, HType*))` 复用）、`external/binarysub/src/binarysub-test.cpp`（新增 `test_typebuilder_synthetic_decl_cache`）。
+   - 验证：`CXX=g++-14 CC=gcc-14 ./build.sh` exit 0，`./build/binarysub` 50/50 全部通过（含新增单测，且反向验证未实现前失败）。
+   - 下一步：派发 P2（`MLsubGenTypes.cpp` 按需单极性物化）并重编顶层 `notdec`，在 `fortune` 上对比 P1+P2 前后指标与 `ValueTypes.txt` 逐字节一致性。
+
