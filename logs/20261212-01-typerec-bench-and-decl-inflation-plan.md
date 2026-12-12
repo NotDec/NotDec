@@ -176,6 +176,10 @@
      - `auto`：`catalog_decls=75`（57/18，3 重复 layout_group），`C Decls=49`（32/17）；
      - `interactive`：**`catalog_decls=67`（50/17，仅剩 2 个 1 字段重复 layout_group），`C Decls=42`（27/15，相较最初基线 101 累计降幅 −58.4%）**，`names-applied`: **29 applied / 0 diagnostics**，`clang` 错误保持 8 无新增。
    - 下一步：派发 P3a（将 `TypeBuilder` 提升到 `MLsubRecovery::solveAndLowerTypes()` 模块级共享，消除跨 SCC 重复 `RecordDecl` / 合成 decl，不做“巧合字节布局”去重）。
+8. **P3a（模块级共享 `TypeBuilder`，已完成并独立复核）**：
+   - 改动：`include/notdec/TypeRecovery/mlsub/ConstraintsGenerator.h`（`genTypes()` 增加可选 `TypeBuilder *SharedTB = nullptr`）、`src/TypeRecovery/mlsub/MLsubGenTypes.cpp`（传入 `SharedTB` 时直接复用模块级 builder，保留空参向后兼容）、`src/TypeRecovery/mlsub/MLsubRecovery.cpp`（`solveAndLowerTypes()` 创建模块级 `TypeBuilderContext` + `TypeBuilder` 及跨 SCC 合并 `VarById` bound-origin 查找，逐 SCC 传入 `&TB`）。
+   - 验证：`cmake --build build --target notdec ConstraintsGeneratorTest TypeBuilderTest phi-demote-test` 退出码 0；44/44 ctest 全部通过（golden 零改动）；`NOTDEC_FIELD_ORIGINS=1 BINARYSUB_FILTER_BULK_ORIGIN_FIELDS=1` 冒烟通过；`fortune`（`runs/20261212-fortune-p3a`）auto/interactive 均与 `r1` 逐字节一致（`fortune` 真实函数全在巨型 `SCC0` 内，未触发跨 SCC 重复，P3a 的结构性收益面向多 SCC 共享 monotype 的大型程序）。
+
 
 
 

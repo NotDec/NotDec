@@ -753,13 +753,143 @@ void MLsubRecovery::solveAndLowerTypes() {
   const bool GenTypesDiag =
       diagEnabled("simplify");
   std::optional<GenTypesTiming> TotalTiming;
+  // P3a: one module-level TypeBuilder for every SCC instead of a fresh
+  // TypeBuilderContext/TypeBuilder inside each genTypes() call. Its caches
+  // (TypeCache keyed by (UTypePtr, polarity), RecordDeclByRequirement keyed
+  // by (UTypePtr, polarity, trimming range), and the synthetic union-panel /
+  // UnionDecl caches) therefore span SCCs: the same UTypePtr -- or the same
+  // synthesized union panel -- reached from a later SCC reuses the decl the
+  // first SCC minted instead of creating a duplicate RecordDecl/UnionDecl.
+  // Only decl identity/numbering changes; the SimpleType/UType solution
+  // (bulkSimplifyDetailed) is untouched. No "coincidental byte layout"
+  // merging is added: different (UType, polarity, range) requests still get
+  // their own decls, exactly as a shared builder did within one SCC.
+  // Transient builder stacks are empty between top-level convert() calls
+  // (see the note in MLsubGenTypes.cpp), so nothing needs resetting here.
+  TypeBuilderContext TBCtx(*HCtx, Mod.getDataLayout().getPointerSize(),
+                           notdec::getWorkDirOpt());
+#ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
+  // The bound-origin lookup used to be rebuilt per SCC inside genTypes()
+  // from that SCC's V2N. With one shared builder it must instead be a
+  // module-level table merged over every SCC, built once here. Variable ids
+  // come from binarysub's process-wide VarSupply, so ids do not collide
+  // across SCCs (instantiated summary copies intentionally keep the
+  // original variable's id). This table is a superset of the old per-SCC
+  // tables: it is built before genTypes() normalizes each V2N, so it may
+  // also contain variables a later merge forwards to a representative --
+  // but a solver merge clears the merged-away variable's bound origins, so
+  // those extra entries contribute no origins and neither the
+  // human-readable trace (NOTDEC_FIELD_ORIGINS) nor the layout-side bulk
+  // filter (BINARYSUB_FILTER_BULK_ORIGIN_FIELDS) changes behaviour. The
+  // lambdas read the VariableState bounds/origins at lookup time (during
+  // conversion, after bulkSimplify), matching the old on-demand reads.
+  // Descriptions/Kinds come from RecoveryBoundOrigins, the one origin id
+  // space bottomUpPhase() installs into every SCC generator.
+  const bool WantOriginTrace = binarysub::env_flag("NOTDEC_FIELD_ORIGINS");
+  const bool WantBulkPolicy =
+      binarysub::env_flag("BINARYSUB_FILTER_BULK_ORIGIN_FIELDS");
+  if (WantOriginTrace || WantBulkPolicy) {
+    using VarStatePtr =
+        decltype(std::declval<SimpleType>()->getAsVariableState());
+    auto VarById =
+        std::make_shared<std::map<std::uint32_t, VarStatePtr>>();
+    for (auto &Data : AG.AllSCCs) {
+      if (!Data.Generator) {
+        continue;
+      }
+      for (const auto &[Val, Node] : Data.Generator->V2N) {
+        auto *VS = Node ? Node->getAsVariableState() : nullptr;
+        if (VS != nullptr) {
+          (*VarById)[VS->id] = VS;
+        }
+      }
+    }
+    const std::vector<std::string> *Descriptions =
+        &RecoveryBoundOrigins->Descriptions;
+    if (WantOriginTrace) {
+      TBCtx.BoundOriginLookup =
+          [VarById, Descriptions](
+              const std::string & /*FieldKey*/,
+              const std::vector<std::uint32_t> &VarIds,
+              std::vector<std::string> &Out) {
+            for (auto Id : VarIds) {
+              auto It = VarById->find(Id);
+              if (It == VarById->end()) {
+                continue;
+              }
+              for (const auto &Set : It->second->upperBoundOrigins) {
+                if (!Set) {
+                  continue;
+                }
+                for (auto OriginId : *Set) {
+                  if (OriginId < Descriptions->size()) {
+                    Out.push_back((*Descriptions)[OriginId]);
+                  }
+                }
+              }
+              for (const auto &Set : It->second->lowerBoundOrigins) {
+                if (!Set) {
+                  continue;
+                }
+                for (auto OriginId : *Set) {
+                  if (OriginId < Descriptions->size()) {
+                    Out.push_back((*Descriptions)[OriginId]);
+                  }
+                }
+              }
+            }
+            std::sort(Out.begin(), Out.end());
+            Out.erase(std::unique(Out.begin(), Out.end()), Out.end());
+          };
+      // The backend prints the field-level origins (not only the value-side
+      // ones), so hand it the id -> description table.
+      TBCtx.BoundOriginDescriptions =
+          std::make_shared<const std::vector<std::string>>(*Descriptions);
+    }
+    // Machine-readable origin ids: the offline dataset (origin_ids=) and the
+    // layout-side operation filter both match on ids, not descriptions.
+    TBCtx.BoundOriginIdLookup =
+        [VarById](const std::string & /*FieldKey*/,
+                  const std::vector<std::uint32_t> &VarIds,
+                  std::vector<std::uint32_t> &OutIds) {
+          auto Push = [&](const std::shared_ptr<const binarysub::SmallIdSet>
+                          &Set) {
+            if (!Set) {
+              return;
+            }
+            for (auto OriginId : *Set) {
+              OutIds.push_back(OriginId);
+            }
+          };
+          for (auto Id : VarIds) {
+            auto It = VarById->find(Id);
+            if (It == VarById->end()) {
+              continue;
+            }
+            for (const auto &Set : It->second->upperBoundOrigins) {
+              Push(Set);
+            }
+            for (const auto &Set : It->second->lowerBoundOrigins) {
+              Push(Set);
+            }
+          }
+        };
+    if (WantBulkPolicy) {
+      // Origin classes for the layout-side bulk-operation filter.
+      TBCtx.BoundOriginKinds =
+          std::make_shared<const std::vector<std::uint8_t>>(
+              RecoveryBoundOrigins->Kinds);
+    }
+  }
+#endif
+  TypeBuilder TB(TBCtx);
   for (std::size_t Ind = 0; Ind < AG.AllSCCs.size(); ++Ind) {
     auto &Data = AG.AllSCCs.at(Ind);
     // 尝试运行简化算法，保存到ValueTypes里面。
     // solve memory if ind == 0
     auto CurrentTiming = Data.Generator->genTypes(
         *HCtx, Mod.getDataLayout().getPointerSize(), Ind == 0,
-        DebugLabelCache);
+        DebugLabelCache, &TB);
     if (GenTypesDiag) {
       if (!TotalTiming) {
         TotalTiming = CurrentTiming;

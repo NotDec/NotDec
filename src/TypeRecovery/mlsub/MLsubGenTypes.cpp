@@ -85,7 +85,8 @@ namespace notdec::mlsub {
 GenTypesTiming
 ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
                                unsigned PointerSizeBytes, bool SolveGlobals,
-                               ExtValueLabelCache *DebugLabelCache) {
+                               ExtValueLabelCache *DebugLabelCache,
+                               TypeBuilder *SharedTB) {
   const bool GenTypesDiag = diagEnabled("simplify");
   GenTypesTiming Timing;
   auto PhaseWallStart = GenTypesClock::now();
@@ -164,9 +165,35 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
   PhaseWallStart = GenTypesClock::now();
   PhaseCpuStart =
       GenTypesDiag ? currentProcessCpuTime() : ProcessCpuSnapshot{};
-  // Create TypeBuilder context and builder.  Keep this SCC-local until cross-SCC
-  // type sharing has a dedicated design.
-  TypeBuilderContext TBCtx(HCtx, PointerSizeBytes, notdec::getWorkDirOpt());
+  // P3a module-level sharing (see the SharedTB note on the declaration in
+  // ConstraintsGenerator.h): when the caller passes a builder, reuse it
+  // directly instead of minting a fresh TypeBuilderContext/TypeBuilder per
+  // SCC, so its TypeCache / RecordDeclByRequirement / synthetic panel+union
+  // decl caches span SCCs and the same UTypePtr (or the same synthesized
+  // union panel) reached from another SCC does not create a second
+  // RecordDecl/UnionDecl. The bound-origin lookups on a shared builder are
+  // the caller's responsibility (MLsubRecovery builds one merged VarById
+  // table over every SCC); the SCC-local lookup built below is only for
+  // direct callers that pass no shared builder.
+  //
+  // Cross-SCC reuse is safe w.r.t. transient builder state: every stack
+  // that exists only inside one top-level convert() is empty again when it
+  // returns -- InProgress/InProgressConversions are erased on the convert()
+  // exit path, RecordFillInProgress on the craftStruct exit path,
+  // RecursiveTypeNames/RecursiveTypeNodes restore the shadowed outer
+  // binding (or erase) on the convertRecursive exit path,
+  // ElementScopeDepth is paired ++/-- and ConvertStructTraceDepth is an
+  // RAII scope, and CurrentRootDebugLabel/CurrentDebugPath are cleared by
+  // setDebugRootLabel(std::nullopt) after every root conversion below
+  // (which also clears the path). What remains across calls is only the
+  // deliberate caches (TypeCache, RecordDeclByRequirement,
+  // SyntheticRecordDecls/SyntheticUnionDecls, AccessedPointeeSizeMemo,
+  // EmittedFieldFallbackWarnings) -- exactly what sharing is meant to keep.
+  std::optional<TypeBuilderContext> LocalTBCtx;
+  std::optional<TypeBuilder> LocalTB;
+  TypeBuilder *ActiveTB = SharedTB;
+  if (ActiveTB == nullptr) {
+    LocalTBCtx.emplace(HCtx, PointerSizeBytes, notdec::getWorkDirOpt());
   // μ 回边的解析现在由类型本身携带：递归变量节点的
   // UTypeVariable::recursiveType 直接指向它所属的递归类型节点（生成侧写好），
   // 解析时不再需要按名字扫本轮根建索引，也不再受同名影响 / 不受 SCC 边界限制。
@@ -195,7 +222,7 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
     const std::vector<std::string> *Descriptions =
         &boundOriginTable().Descriptions;
     if (WantOriginTrace) {
-      TBCtx.BoundOriginLookup =
+      LocalTBCtx->BoundOriginLookup =
           [VarById, Descriptions](
               const std::string & /*FieldKey*/,
               const std::vector<std::uint32_t> &VarIds,
@@ -231,13 +258,13 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
           };
       // The backend prints the field-level origins (not only the value-side
       // ones), so hand it the id -> description table.
-      TBCtx.BoundOriginDescriptions =
+      LocalTBCtx->BoundOriginDescriptions =
           std::make_shared<const std::vector<std::string>>(*Descriptions);
     }
     if (WantOriginTrace || WantBulkPolicy) {
       // Machine-readable origin ids: the offline dataset (origin_ids=) and the
       // layout-side operation filter both match on ids, not descriptions.
-      TBCtx.BoundOriginIdLookup =
+      LocalTBCtx->BoundOriginIdLookup =
           [VarById](const std::string & /*FieldKey*/,
                     const std::vector<std::uint32_t> &VarIds,
                     std::vector<std::uint32_t> &OutIds) {
@@ -266,11 +293,16 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
     }
     if (WantBulkPolicy) {
       // Origin classes for the layout-side bulk-operation filter.
-      TBCtx.BoundOriginKinds =
+      LocalTBCtx->BoundOriginKinds =
           std::make_shared<const std::vector<std::uint8_t>>(
               boundOriginTable().Kinds);
     }
   }
+#endif // BINARYSUB_ENABLE_BOUND_ORIGINS (SCC-local bound-origin lookup)
+    LocalTB.emplace(*LocalTBCtx);
+    ActiveTB = &*LocalTB;
+  } // if (ActiveTB == nullptr): SCC-local builder for direct callers.
+#ifdef BINARYSUB_ENABLE_BOUND_ORIGINS
 #ifdef BINARYSUB_ENABLE_FIELD_ORIGINS
   // Field-origin coverage: how many record fields still carry a stamped
   // origin after solving/merging.  Gated so it costs nothing unless asked for.
@@ -323,9 +355,9 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
               << " fields=" << Fields << " with_origins=" << FieldsWithOrigins
               << "\n";
   }
-#endif
-#endif
-  TypeBuilder TB(TBCtx);
+#endif // BINARYSUB_ENABLE_FIELD_ORIGINS
+#endif // BINARYSUB_ENABLE_BOUND_ORIGINS
+  TypeBuilder &TB = *ActiveTB;
 
   // 已求解 UType 的查找（双侧 Res 或 coalesceType）：convertSolvedType 与
   // 下面的按需极性决策必须共用同一份查找，否则决策依据的 lower 解会与

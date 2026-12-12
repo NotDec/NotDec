@@ -61,6 +61,11 @@ namespace notdec::mlsub {
 
 using binarysub::SimpleType;
 
+// Defined in binarysub/TypeBuilder.h (namespace notdec::mlsub). Forward
+// declared here so genTypes() can accept a caller-owned module-level builder
+// without pulling the whole TypeBuilder header into every includer.
+class TypeBuilder;
+
 // Workdir files repeat the same verbose value labels across SCC reports. Keep
 // one cache for a complete top-down pass so label formatting is paid once per
 // ExtValuePtr without giving the cache a lifetime beyond the LLVM module run.
@@ -769,9 +774,19 @@ struct ConstraintsGenerator {
   void createFunctionNodes();
   bool FunctionNodesCreated = false;
   BottomUpPhaseTiming FunctionNodeTiming;
+  // P3a: SharedTB, when non-null, is a module-level TypeBuilder owned by
+  // MLsubRecovery::solveAndLowerTypes() whose TypeBuilderContext (including
+  // any bound-origin lookups) must outlive every SCC call. Reusing it across
+  // SCCs keeps TypeCache / RecordDeclByRequirement / the synthetic
+  // panel+union decl caches alive, so the same UTypePtr (or the same
+  // synthesized union panel) reached from another SCC does not mint a second
+  // RecordDecl/UnionDecl. This changes only decl identity/numbering, never
+  // the SimpleType/UType solution. When null (direct unit-test callers) a
+  // fresh SCC-local TypeBuilder is created, preserving the old behaviour.
   GenTypesTiming genTypes(ast::HTypeContext &HCtx, unsigned PointerSizeBytes,
                           bool SolveGlobals,
-                          ExtValueLabelCache *DebugLabelCache);
+                          ExtValueLabelCache *DebugLabelCache,
+                          TypeBuilder *SharedTB = nullptr);
   void releaseBinarysubState();
 
   SimpleType convertSimpleType(ExtValuePtr Val);
