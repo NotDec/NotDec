@@ -170,6 +170,13 @@
    - 根因：`fortune` 真实 bin2llvm IR 触发 `clang::BitIntType`（`unsigned _BitInt(56)`），原 `TypeRefCollector::processType` 未处理而落入 `assert(false && "Unhandled Type!")`。
    - 改动：`external/NotDec-llvm2c/lib/notdec-llvm2c/ASTManager.cpp`（`+79/-1`）补齐 `BitIntType`、`EnumType`、`VectorType`/`ComplexType`/`AtomicType`/`ParenType`/`AdjustedType`/`AttributedType` 等 Clang 22 合法类型分支及糖衣兜底。
    - 验证：`cmake --build build --target notdec` 退出码 0；`notdec.type_recovery.*` 4/4 与 `structuring-source-cases` 通过；`fortune` 在 `--filter-unused-definitions` 下一次通过（`runs/20261212-fortune-filtered`，`filter_fallback_used=false`，`filter_unused_effective=true`，wall `0.966s`），**`C Decls` 从 75 降至 49（32 struct + 17 union，−34.7%；相较基线 101 降幅 −51.5%）**，`clang` 语法错误保持 8/44 无新增，`ValueTypes.txt` 与 baseline 逐字节一致。
+7. **T3（`fortune` 首轮黑盒交互式精炼，已完成并独立复核）**：
+   - 在 `/sn640/NotDec-typerec-bench/interactive/bench2-large/fortune/` 建立 `semantic.json`、`merge-list.json`（10 组 / 123 members，合并 120B `FILEDESC` 多视图 `g0`）、`names.json`（29 条绑定：`struct filedesc` + 9 字段 + 11 函数 + 8 形参）、`notes.md`，并修复 `scripts/run_tr_case.py` 在 list 模式下误传 `--emit-merge-list` 的脚本缺陷。
+   - 双模式运行（`runs/20261212-fortune-interactive-r1`，`runs/latest` 已更新，根 `PROGRESS.md` 已刷新）：
+     - `auto`：`catalog_decls=75`（57/18，3 重复 layout_group），`C Decls=49`（32/17）；
+     - `interactive`：**`catalog_decls=67`（50/17，仅剩 2 个 1 字段重复 layout_group），`C Decls=42`（27/15，相较最初基线 101 累计降幅 −58.4%）**，`names-applied`: **29 applied / 0 diagnostics**，`clang` 错误保持 8 无新增。
+   - 下一步：派发 P3a（将 `TypeBuilder` 提升到 `MLsubRecovery::solveAndLowerTypes()` 模块级共享，消除跨 SCC 重复 `RecordDecl` / 合成 decl，不做“巧合字节布局”去重）。
+
 
 
 
