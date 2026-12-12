@@ -20,14 +20,14 @@ struct struct_2 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:64
-[+] @bytes_long_elem => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
+[+] @bytes_long_elem => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
 [+] bytes_long_elem::%chunk => lower=bottom:256 ; upper=top:256
-[+] bytes_long_elem::%elem_slot => lower=typedef_0 ; upper=top:256
-[+] bytes_long_elem::%full_len => lower=u256 ; upper=top:256
-[+] bytes_long_elem::%is_short => lower=bool ; upper=bool
-[+] bytes_long_elem::%len => lower=u256 ; upper=top:256
+[+] bytes_long_elem::%elem_slot => lower=typedef_0 ; upper=<null>
+[+] bytes_long_elem::%full_len => lower=u256 ; upper=<null>
+[+] bytes_long_elem::%is_short => lower=bool ; upper=<null>
+[+] bytes_long_elem::%len => lower=u256 ; upper=<null>
 [+] bytes_long_elem::%low => lower=bottom:256 ; upper=top:256
 [+] bytes_long_elem::%ret => lower=bottom:256 ; upper=top:256
 [+] bytes_long_elem::%short_len => lower=bottom:256 ; upper=top:256
@@ -36,7 +36,7 @@ struct struct_2 {
 [+] bytes_long_elem::arg0 => lower=bottom:256 ; upper=top:256
 [+] const(i256 0)@bytes_long_elem::%bb.entry.i6:0 => lower=bottom:256 ; upper=top:256
 [+] const(i256 0)@bytes_long_elem::%is_short:1 => lower=bottom:256 ; upper=top:256
-[+] const(i256 0)@bytes_long_elem::%word:0 => lower=typedef_0 ; upper=top:256
+[+] const(i256 0)@bytes_long_elem::%word:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 1)@bytes_long_elem::%full_len:1 => lower=bottom:256 ; upper=u256
 [+] const(i256 1)@bytes_long_elem::%low:1 => lower=bottom:256 ; upper=top:256
 [+] const(i256 127)@bytes_long_elem::%short_len:1 => lower=bottom:256 ; upper=top:256

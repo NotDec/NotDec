@@ -21,33 +21,33 @@ struct struct_2 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:64
-[+] @bytes_length_store => lower=(void (*)(top:256))* ; upper=top:64
-[+] @bytes_long_elem_store => lower=(void (*)(top:256, top:256))* ; upper=top:64
-[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=top:64
-[+] bytes_length_store::%full_len => lower=u256 ; upper=top:256
-[+] bytes_length_store::%is_short => lower=bool ; upper=bool
-[+] bytes_length_store::%len => lower=u256 ; upper=top:256
+[+] @bytes_length_store => lower=(void (*)(top:256))* ; upper=<null>
+[+] @bytes_long_elem_store => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] bytes_length_store::%full_len => lower=u256 ; upper=<null>
+[+] bytes_length_store::%is_short => lower=bool ; upper=<null>
+[+] bytes_length_store::%len => lower=u256 ; upper=<null>
 [+] bytes_length_store::%low => lower=bottom:256 ; upper=top:256
 [+] bytes_length_store::%short_len => lower=bottom:256 ; upper=top:256
 [+] bytes_length_store::%word => lower=bottom:256 ; upper=u256
 [+] bytes_length_store::arg0 => lower=bottom:256 ; upper=top:256
-[+] bytes_long_elem_store::%elem_slot => lower=typedef_0 ; upper=top:256
-[+] bytes_long_elem_store::%full_len => lower=u256 ; upper=top:256
-[+] bytes_long_elem_store::%is_short => lower=bool ; upper=bool
-[+] bytes_long_elem_store::%len => lower=u256 ; upper=top:256
+[+] bytes_long_elem_store::%elem_slot => lower=typedef_0 ; upper=<null>
+[+] bytes_long_elem_store::%full_len => lower=u256 ; upper=<null>
+[+] bytes_long_elem_store::%is_short => lower=bool ; upper=<null>
+[+] bytes_long_elem_store::%len => lower=u256 ; upper=<null>
 [+] bytes_long_elem_store::%low => lower=bottom:256 ; upper=top:256
 [+] bytes_long_elem_store::%short_len => lower=bottom:256 ; upper=top:256
 [+] bytes_long_elem_store::%word => lower=bottom:256 ; upper=u256
 [+] bytes_long_elem_store::arg0 => lower=bottom:256 ; upper=top:256
 [+] bytes_long_elem_store::arg1 => lower=bottom:256 ; upper=top:256
-[+] const(i256 0)@bytes_length_store::%bb.entry.i6:0 => lower=typedef_0 ; upper=top:256
+[+] const(i256 0)@bytes_length_store::%bb.entry.i6:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 0)@bytes_length_store::%is_short:1 => lower=bottom:256 ; upper=top:256
-[+] const(i256 0)@bytes_length_store::%word:0 => lower=typedef_0 ; upper=top:256
+[+] const(i256 0)@bytes_length_store::%word:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 0)@bytes_long_elem_store::%bb.entry.i6:0 => lower=bottom:256 ; upper=top:256
 [+] const(i256 0)@bytes_long_elem_store::%is_short:1 => lower=bottom:256 ; upper=top:256
-[+] const(i256 0)@bytes_long_elem_store::%word:0 => lower=typedef_0 ; upper=top:256
+[+] const(i256 0)@bytes_long_elem_store::%word:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 1)@bytes_length_store::%full_len:1 => lower=bottom:256 ; upper=u256
 [+] const(i256 1)@bytes_length_store::%low:1 => lower=bottom:256 ; upper=top:256
 [+] const(i256 1)@bytes_long_elem_store::%full_len:1 => lower=bottom:256 ; upper=u256

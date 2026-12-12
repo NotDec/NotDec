@@ -9,19 +9,19 @@ struct struct_0 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=top:32
+[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=<null>
 [+] const(i32 0)@main::%bb.if_false.i0:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 1)@main::%bb.if_true.i0:0 => lower=bottom:32 ; upper=top:32
-[+] main::%eq1 => lower=bool ; upper=bool
-[+] main::%eq2 => lower=bool ; upper=bool
-[+] main::%eq3 => lower=bool ; upper=bool
-[+] main::%fval2 => lower=f32 ; upper=f32
+[+] main::%eq1 => lower=bool ; upper=<null>
+[+] main::%eq2 => lower=bool ; upper=<null>
+[+] main::%eq3 => lower=bool ; upper=<null>
+[+] main::%fval2 => lower=f32 ; upper=<null>
 [+] main::%ptr1 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] main::%ptr2 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
 [-] main::%stack => lower=bottom:32 ; upper=struct_0*
 [+] main::%stackPtr => lower=bottom:32 ; upper=struct_0*
 [+] main::%val1 => lower=bottom:32 ; upper=top:32
-[+] main::%val2 => lower=i32 ; upper=top:32
+[+] main::%val2 => lower=i32 ; upper=<null>
 [+] main::%var1 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] main::%var2 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
 [+] main::<ret> => lower=bottom:32 ; upper=top:32

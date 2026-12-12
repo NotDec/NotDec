@@ -616,32 +616,43 @@ void MLsubRecovery::genASTTypes(llvm::Module &M) {
   ResultVal->PrintEmptyStorageSection = isEVMModule(M);
   EVMStores.clear();
   // 合并所有类型到一个大的 HTypeResult 里面。
+  // P2 单极性物化后，未物化极性在 generator 里是 nullptr 占位条目。同一值
+  // 可能出现在多个 SCC 的 V2N 中（interface copies）且极性选择不同，合并
+  // 时占位条目不能先到先得地遮蔽另一 SCC 已物化的真实类型：按极性优先
+  // 保留非空条目。两侧都非空时保持原有优先级（monomorphic 报告键取
+  // level-0，其余先到先得）。
+  auto InsertMergedValueType = [](auto &Dst, bool MonomorphicKey,
+                                  bool LevelZero, const auto &Ent) {
+    auto It = Dst.find(Ent.first);
+    if (It == Dst.end()) {
+      Dst.insert(Ent);
+      return;
+    }
+    if (It->second == nullptr && Ent.second != nullptr) {
+      It->second = Ent.second;
+      return;
+    }
+    if (MonomorphicKey && LevelZero && Ent.second != nullptr) {
+      It->second = Ent.second;
+    }
+  };
   for (std::size_t Ind = 0; Ind < AG.AllSCCs.size(); ++Ind) {
     auto &Data = AG.AllSCCs.at(Ind);
     for (auto &Ent : Data.Generator->ValueTypesLower) {
       // Polymorphic callees temporarily solve caller interface values so calls can
       // instantiate their summaries. Keep the owning SCC's HType and ignore those
       // later interface copies when building the final module-level result.
-      if (isMonomorphicReportKey(Ent.first)) {
-        // Prefer the level-0 generator's entry: the shared node is registered
-        // as a root there, so its solution contains every call site's merges.
-        if (Data.level == 0 ||
-            ResultVal->ValueTypesLower.count(Ent.first) == 0) {
-          ResultVal->ValueTypesLower[Ent.first] = Ent.second;
-        }
-      } else {
-        ResultVal->ValueTypesLower.insert(Ent);
-      }
+      // Monomorphic 报告键优先取 level-0 条目（shared node 在那里注册，
+      // 解包含所有 call site 的合并），但不得用占位覆盖真实类型，
+      // 见 InsertMergedValueType。
+      InsertMergedValueType(ResultVal->ValueTypesLower,
+                            isMonomorphicReportKey(Ent.first),
+                            Data.level == 0, Ent);
     }
     for (auto &Ent : Data.Generator->ValueTypesUpper) {
-      if (isMonomorphicReportKey(Ent.first)) {
-        if (Data.level == 0 ||
-            ResultVal->ValueTypesUpper.count(Ent.first) == 0) {
-          ResultVal->ValueTypesUpper[Ent.first] = Ent.second;
-        }
-      } else {
-        ResultVal->ValueTypesUpper.insert(Ent);
-      }
+      InsertMergedValueType(ResultVal->ValueTypesUpper,
+                            isMonomorphicReportKey(Ent.first),
+                            Data.level == 0, Ent);
     }
     ResultVal->ContraVariantValues.insert(
         Data.Generator->SnapshotContraVariantValues.begin(),
@@ -664,6 +675,16 @@ void MLsubRecovery::genASTTypes(llvm::Module &M) {
       }
     }
   }
+  // P2: level!=0 的 callee generator 会把 caller 的全部参数 blanket 标为
+  // ContraVariant（见 MLsubBottomUp 的 caller-args 插入），快照并入最终
+  // 集合后，level-0 拥有者已按非 contra 决策只物化 lower 的参数会被误标
+  // [-]，其 default（upper）读取落到占位 nullptr 上（旧双侧物化掩盖了
+  // 这一不一致）。最终集合只保留 upper 确已物化的条目；upper 是占位而
+  // lower 已物化的值按 [+]/lower 消费。
+  ResultVal->eraseContraVariantValuesIf([&](const ExtValuePtr &Value) {
+    return ResultVal->getValueType(Value, false) == nullptr &&
+           ResultVal->getValueType(Value, true) != nullptr;
+  });
   ResultVal->HTCtx = HCtx;
   // handle Memory type.
   auto Mem = AG.AllSCCs.at(0).Generator->ValueTypesUpper.at(nullptr);

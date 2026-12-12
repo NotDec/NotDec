@@ -32,10 +32,10 @@ struct struct_5 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=struct_0*
-[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=top:64
-[+] @nested_mapping => lower=('q:256 (*)(top:256, top:256, 'q:256))* ; upper=top:64
+[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] @nested_mapping => lower=('q:256 (*)(top:256, top:256, 'q:256))* ; upper=<null>
 [+] addr(0x20) => lower=bottom:256 ; upper=top:256
 [+] const(i256 1)@nested_mapping::%bb.entry.i1:0 => lower=bottom:256 ; upper=top:256
 [+] const(i256 1)@nested_mapping::%bb.entry.i8:0 => lower=bottom:256 ; upper=top:256
@@ -53,8 +53,8 @@ struct struct_5 {
 [+] evm_sstore::arg1 => lower=bottom:256 ; upper=top:256
 [+] nested_mapping::%slot1.load => lower=bottom:256 ; upper=top:256
 [+] nested_mapping::%slot1.store => lower=bottom:256 ; upper=top:256
-[+] nested_mapping::%slot2.load => lower=typedef_0 ; upper=top:256
-[+] nested_mapping::%slot2.store => lower=typedef_0 ; upper=top:256
+[+] nested_mapping::%slot2.load => lower=typedef_0 ; upper=<null>
+[+] nested_mapping::%slot2.store => lower=typedef_0 ; upper=<null>
 [+] nested_mapping::%y => lower=bottom:256 ; upper=top:256
 [+] nested_mapping::<ret> => lower=bottom:256 ; upper=top:256
 [+] nested_mapping::arg0 => lower=bottom:256 ; upper=top:256
@@ -67,4 +67,3 @@ type => struct_0*
 [storage]
 decl => struct_1
 type => struct_1
-

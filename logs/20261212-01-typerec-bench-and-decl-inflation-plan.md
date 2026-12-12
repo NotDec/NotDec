@@ -159,5 +159,12 @@
 4. **P1（`external/binarysub` 合成 decl 缓存，已提交 `023df18`）**：
    - 改动：`external/binarysub/include/binarysub/TypeBuilder.h`（`SyntheticDeclEntryKey`、`SyntheticRecordDecls`、`SyntheticUnionDecls`）、`external/binarysub/src/TypeBuilder.cpp`（`craftStruct` `T==nullptr && ElementScopeDepth==0` 路径与 `UnionDecl` 构造路径按 `(IsCovariant, [ValidRange,] 排序后 (Range, HType*))` 复用）、`external/binarysub/src/binarysub-test.cpp`（新增 `test_typebuilder_synthetic_decl_cache`）。
    - 验证：`CXX=g++-14 CC=gcc-14 ./build.sh` exit 0，`./build/binarysub` 50/50 全部通过（含新增单测，且反向验证未实现前失败）。
-   - 下一步：派发 P2（`MLsubGenTypes.cpp` 按需单极性物化）并重编顶层 `notdec`，在 `fortune` 上对比 P1+P2 前后指标与 `ValueTypes.txt` 逐字节一致性。
+5. **P2（按需单极性 HType 物化）**：
+   - 改动：`src/TypeRecovery/mlsub/MLsubGenTypes.cpp`（`genTypes()` 保留双侧 `bulkSimplifyDetailed` 求解以维持 `ValueTypes.txt`/`VarOrigins.txt` 不变，新增 `NOTDEC_MATERIALIZE_BOTH_BOUNDS=1` 开关；默认只将最终被消费的一侧送入 `TypeBuilder::convert()`，未物化侧留 `nullptr` 占位，lower 为 `UBot` 时保留 bottom 单例以维持 `getDefaultValueType` 的 bottom→upper 回退）；`src/TypeRecovery/mlsub/MLsubRecovery.cpp`（修复跨 SCC 合并时 `nullptr` 占位遮蔽真实类型及 callee blanket contra 覆盖 level-0 lower 条目的两处既有交互）；同步 47 个 `test/type-recovery/{sysy,llvm-ir,evm}/expected/tr-level-2/*.htypes` golden。
+   - `fortune` 三组实测对照（`ValueTypes.txt` 与 `VarOrigins.txt` 均逐字节一致，`diff` 退出码 0）：
+     - Baseline（`20261212-fortune-baseline`）：`catalog_decls=101`（70 struct / 31 union），`layout_groups=17`；
+     - P1-only（`20261212-fortune-p1only`，`NOTDEC_MATERIALIZE_BOTH_BOUNDS=1`）：`catalog_decls=77`（59 struct / 18 union），`layout_groups=5`（−24 decls，−13 unions，−12 layout_groups）；
+     - P1+P2（`20261212-fortune-p1p2`，默认）：`catalog_decls=75`（57 struct / 18 union），`layout_groups=3`（再 −2 structs，−2 layout_groups）。
+   - 验证：`cmake --build build --target notdec ConstraintsGeneratorTest TypeBuilderTest phi-demote-test` 退出码 0；44 项类型恢复/EVM/phi-demote ctest 全部通过；`NOTDEC_MATERIALIZE_BOTH_BOUNDS=1` 下旧 golden 全部通过。
+
 

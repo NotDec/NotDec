@@ -4,20 +4,20 @@
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @isFloat => lower=(void (*)(f32))* ; upper=(void (*)(f32))*
-[+] @isInt => lower=(void (*)(top:32))* ; upper=(void (*)(bottom:32))*
-[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=top:32
-[+] @pass => lower=('k:32 (*)('k:32))* ; upper=(top:32 (*)(bottom:32))*
-[+] @ptrFloat => lower=('k:32 (*)('k:32 & ptr<load=f32, store=void, psize=32>))* ; upper=(top:32 (*)(bottom:32))*
-[+] @ptrInt => lower=('k:32 (*)('k:32 & ptr<load=void, store=void, psize=32>))* ; upper=(top:32 (*)(bottom:32))*
+[+] @isFloat => lower=(void (*)(f32))* ; upper=<null>
+[+] @isInt => lower=(void (*)(top:32))* ; upper=<null>
+[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=<null>
+[+] @pass => lower=('k:32 (*)('k:32))* ; upper=<null>
+[+] @ptrFloat => lower=('k:32 (*)('k:32 & ptr<load=f32, store=void, psize=32>))* ; upper=<null>
+[+] @ptrInt => lower=('k:32 (*)('k:32 & ptr<load=void, store=void, psize=32>))* ; upper=<null>
 [+] const(i32 0)@main::%bb.if_false.i0:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 1)@main::%bb.if_true.i0:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 5)@ptrInt::%int2:1 => lower=bottom:32 ; upper=top:32
-[+] isFloat::arg0 => lower=f32 ; upper=f32
+[+] isFloat::arg0 => lower=f32 ; upper=<null>
 [+] isInt::arg0 => lower=bottom:32 ; upper=top:32
-[+] main::%eq1 => lower=bool ; upper=bool
-[+] main::%eq2 => lower=bool ; upper=bool
-[+] main::%eq3 => lower=bool ; upper=bool
+[+] main::%eq1 => lower=bool ; upper=<null>
+[+] main::%eq2 => lower=bool ; upper=<null>
+[+] main::%eq3 => lower=bool ; upper=<null>
 [+] main::%stack1 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
 [+] main::%stack2 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [-] main::%stackPtr1 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
@@ -29,7 +29,7 @@
 [+] main::arg1 => lower=bottom:32 ; upper=top:32
 [+] pass::<ret> => lower=bottom:32 ; upper=top:32
 [+] pass::arg0 => lower=bottom:32 ; upper=top:32
-[+] ptrFloat::%f1 => lower=f32 ; upper=f32
+[+] ptrFloat::%f1 => lower=f32 ; upper=<null>
 [+] ptrFloat::%v_122 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
 [+] ptrFloat::%vret1 => lower=bottom:32 ; upper=top:32
 [+] ptrFloat::<ret> => lower=bottom:32 ; upper=top:32

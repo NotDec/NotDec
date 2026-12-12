@@ -9,10 +9,10 @@ struct struct_0 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=top:32
+[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=<null>
 [+] const(i32 0)@main::%bb.exit.i0:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 0)@main::%bb.loop.i3:0 => lower=bottom:32 ; upper=top:32
-[+] main::%cmp => lower=bool ; upper=bool
+[+] main::%cmp => lower=bool ; upper=<null>
 [+] main::%new_9 => lower=bottom:32 ; upper=struct_0*
 [+] main::%p1 => lower=bottom:32 ; upper=struct_0*
 [+] main::%p2 => lower=bottom:32 ; upper=struct_0*
@@ -24,4 +24,3 @@ struct struct_0 {
 
 [memory]
 type => top:32
-

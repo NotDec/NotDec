@@ -14,12 +14,12 @@ struct struct_1 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @main => lower=(bottom:32 (*)(top:32))* ; upper=top:32
+[+] @main => lower=(bottom:32 (*)(top:32))* ; upper=<null>
 [+] const(i32 0)@main::%bb.exit.i0:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 0)@main::%i:0 => lower=bottom:32 ; upper=top:32
 [+] main::%base => lower=bottom:32 ; upper=struct_0*
 [-] main::%buf => lower=bottom:32 ; upper=struct_0*
-[+] main::%done => lower=bool ; upper=bool
+[+] main::%done => lower=bool ; upper=<null>
 [+] main::%i => lower=bottom:32 ; upper=top:32
 [+] main::%i.next => lower=bottom:32 ; upper=top:32
 [+] main::%next => lower=bottom:32 ; upper=struct_1*
@@ -32,4 +32,3 @@ struct struct_1 {
 
 [memory]
 type => top:32
-

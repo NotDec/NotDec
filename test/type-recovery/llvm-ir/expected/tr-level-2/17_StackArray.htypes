@@ -23,9 +23,9 @@ struct struct_1 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @goodG2B => lower=(void (*)())* ; upper=top:32
-[+] @printIntLine => lower=(void (*)(top:32))* ; upper=(void (*)(bottom:32))*
-[+] @printLine => lower=(void (*)(top:32))* ; upper=(void (*)(bottom:32))*
+[+] @goodG2B => lower=(void (*)())* ; upper=<null>
+[+] @printIntLine => lower=(void (*)(top:32))* ; upper=<null>
+[+] @printLine => lower=(void (*)(top:32))* ; upper=<null>
 [+] const(i32 -1)@goodG2B::%brif_val.not:1 => lower=bottom:32 ; upper=top:32
 [+] const(i32 0)@goodG2B::%storemerge:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 1)@goodG2B::%bb.brif_next.i3:0 => lower=bottom:32 ; upper=top:32
@@ -39,7 +39,7 @@ struct struct_1 {
 [+] const(i64 0)@goodG2B::%bb.allocator.i16:0 => lower=bottom:64 ; upper=top:64
 [+] const(i64 0)@goodG2B::%bb.allocator.i19:0 => lower=bottom:64 ; upper=top:64
 [+] const(i64 0)@goodG2B::%bb.allocator.i7:0 => lower=bottom:64 ; upper=top:64
-[+] goodG2B::%brif_val.not => lower=bool ; upper=bool
+[+] goodG2B::%brif_val.not => lower=bool ; upper=<null>
 [+] goodG2B::%calcOffset => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] goodG2B::%calcOffset12 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] goodG2B::%calcOffset7 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
@@ -62,7 +62,7 @@ struct struct_1 {
 [+] goodG2B::%new_66 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] goodG2B::%new_68 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] goodG2B::%new_75 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
-[+] goodG2B::%new_81 => lower=bool ; upper=bool
+[+] goodG2B::%new_81 => lower=bool ; upper=<null>
 [+] goodG2B::%new_83 => lower=bottom:32 ; upper=top:32
 [+] goodG2B::%new_86 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>
 [+] goodG2B::%new_88 => lower=bottom:32 ; upper=ptr<load=void, store=void, psize=32>

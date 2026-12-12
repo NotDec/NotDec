@@ -10,16 +10,16 @@ struct struct_0 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:256
-[+] @calloc => lower=(bottom:256 (*)(top:256, top:256))* ; upper=top:256
-[+] @main => lower=(void (*)())* ; upper=top:256
-[+] @notdec_solidity_abi_return_data_word_write => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_event_data_word_write => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_external_call_input_word_write => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_external_call_output_word_read => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_memory_allocation => lower=(void (*)(top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_memory_consumer => lower=(void (*)(top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_memory_read => lower=(void (*)(top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_solidity_memory_write => lower=(void (*)(top:256, top:256, top:256))* ; upper=top:256
+[+] @calloc => lower=(bottom:256 (*)(top:256, top:256))* ; upper=<null>
+[+] @main => lower=(void (*)())* ; upper=<null>
+[+] @notdec_solidity_abi_return_data_word_write => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_event_data_word_write => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_external_call_input_word_write => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_external_call_output_word_read => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_memory_allocation => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_memory_consumer => lower=(void (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_memory_read => lower=(void (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_solidity_memory_write => lower=(void (*)(top:256, top:256, top:256))* ; upper=<null>
 [+] calloc::<ret> => lower=bottom:256 ; upper=top:256
 [+] calloc::arg0 => lower=bottom:256 ; upper=top:256
 [+] calloc::arg1 => lower=bottom:256 ; upper=top:256
@@ -63,4 +63,3 @@ struct struct_0 {
 type => top:256
 
 [storage]
-

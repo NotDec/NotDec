@@ -14,10 +14,10 @@ struct struct_1 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:64
-[+] @evm_shr => lower=(bottom:256 (*)(top:256, top:256))* ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] @packed_read => lower=(bottom:256 (*)())* ; upper=top:64
-[+] const(i256 0)@packed_read::%word:0 => lower=typedef_0 ; upper=top:256
+[+] @evm_shr => lower=(bottom:256 (*)(top:256, top:256))* ; upper=<null>
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @packed_read => lower=(bottom:256 (*)())* ; upper=<null>
+[+] const(i256 0)@packed_read::%word:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 1461501637330902918203684832716283019655932542975)@packed_read::%owner:1 => lower=bottom:256 ; upper=top:256
 [+] evm_shr::<ret> => lower=bottom:256 ; upper=top:256
 [+] evm_shr::arg0 => lower=bottom:256 ; upper=top:256

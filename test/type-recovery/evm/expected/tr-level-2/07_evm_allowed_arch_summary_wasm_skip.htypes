@@ -4,8 +4,8 @@
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:256
-[+] @main => lower=(bottom:256 (*)())* ; upper=top:256
-[+] @notdec_test_semantic_value => lower=(bottom:256 (*)())* ; upper=(top:256 (*)())*
+[+] @main => lower=(bottom:256 (*)())* ; upper=<null>
+[+] @notdec_test_semantic_value => lower=(bottom:256 (*)())* ; upper=<null>
 [+] main::%value => lower=bottom:256 ; upper=top:256
 [+] main::<ret> => lower=bottom:256 ; upper=top:256
 [+] notdec_test_semantic_value::<ret> => lower=bottom:256 ; upper=top:256

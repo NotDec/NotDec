@@ -65,6 +65,7 @@
 #include <sys/resource.h>
 #include <tuple>
 #include <unistd.h>
+#include <variant>
 #include <vector>
 
 using namespace llvm;
@@ -326,6 +327,23 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
 #endif
   TypeBuilder TB(TBCtx);
 
+  // 已求解 UType 的查找（双侧 Res 或 coalesceType）：convertSolvedType 与
+  // 下面的按需极性决策必须共用同一份查找，否则决策依据的 lower 解会与
+  // 实际物化时取到的解漂移。
+  auto solvedUTy = [&](SimpleType Ty, bool Pos) -> binarysub::UTypePtr {
+    if (!Ty) {
+      return nullptr;
+    }
+    if (Ty->isVariableState()) {
+      auto It = Res.find(PolarVar{.var = Ty, .pos = Pos});
+      if (It != Res.end()) {
+        return It->second;
+      }
+      return nullptr;
+    }
+    return binarysub::coalesceType(Ty, Pos);
+  };
+
   auto convertSolvedType = [&](SimpleType Ty, bool Pos,
                                llvm::StringRef RootLabel) {
     // 诊断（NOTDEC_TRACE_VALUE=<子串>）：打印某个值在求解后挂了哪些界。
@@ -357,15 +375,7 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
         }
       }
     }
-    binarysub::UTypePtr SolvedTy = nullptr;
-    if (Ty->isVariableState()) {
-      auto It = Res.find(PolarVar{.var = Ty, .pos = Pos});
-      if (It != Res.end()) {
-        SolvedTy = It->second;
-      }
-    } else {
-      SolvedTy = binarysub::coalesceType(Ty, Pos);
-    }
+    binarysub::UTypePtr SolvedTy = solvedUTy(Ty, Pos);
     if (TraceThisValue) {
       std::string SolvedText =
           SolvedTy ? binarysub::printType(SolvedTy) : std::string("null");
@@ -379,6 +389,9 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
       return static_cast<ast::HType *>(nullptr);
     }
     TB.setDebugRootLabel(RootLabel.str());
+    // 保持既有行为：IsCovariant 用默认值 true，不随 Pos 变化。P2 只改"哪一侧
+    // 送进来物化"，不改单侧转换语义；把 Pos 传进 convert() 会同时改变
+    // upper 侧的转换结果，属于无关变量。
     auto *Converted = TB.convert(SolvedTy);
     TB.setDebugRootLabel(std::nullopt);
     return Converted;
@@ -429,14 +442,69 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
         return binarysub::stableTypeNodeHash(Lhs.Type) <
                binarysub::stableTypeNodeHash(Rhs.Type);
       });
+  // P2（按需单极性物化）：Res 双侧求解结果保持不变（决定 ValueTypes.txt /
+  // VarOrigins.txt），这里只决定每个值的哪一侧极性送进
+  // TypeBuilder::convert()。双侧物化会对未被消费的极性也生成 struct/union
+  // decl，造成 decl 膨胀。默认只物化最终被消费的一侧：
+  //   - ContraVariantValues 中的值（prefersUpperValueType）消费 upper；
+  //   - 其余值消费 lower，但 lower 解为空或为 UBot 时改消费 upper
+  //     （与 HTypeResult::getDefaultValueType 的 bottom->upper 回退一致）。
+  // 未物化的一侧仍写入占位条目（nullptr；lower 解为 UBot 时为 bottom
+  // HType），不把该侧送进 convert()、不生成 decl，但保持
+  // ValueTypes{Lower,Upper} 的值枚举与 hasValueType 语义不变：按
+  // ValueTypesLower 枚举值的消费者（TypeManager 的 ValueUsage、
+  // HTypeDebug 的函数表）和只读 default 极性的消费者（EVM passes、
+  // TypeManager）不受影响；只有显式读非 default 极性的路径（CBackend
+  // phi-demote、type catalog anchors）会看到 nullptr，那正是被砍掉的
+  // 未用 decl。NOTDEC_MATERIALIZE_BOTH_BOUNDS=1 切回旧双侧物化。
+  const bool MaterializeBothBounds =
+      binarysub::env_flag("NOTDEC_MATERIALIZE_BOTH_BOUNDS");
+  struct MaterializeSide {
+    bool Lower = true;
+    bool Upper = true;
+    // 未物化 lower 但其解为 UBot 时仍保留 bottom 条目：convert(UBot) 只
+    // 产生单例 bottom、不生成 decl；若直接留 nullptr 占位，
+    // getDefaultValueType 的 bottom->upper 回退会因判定条件
+    // （Ty != nullptr && isBottomType()）不成立而失效。
+    bool LowerIsBottom = false;
+  };
+  std::vector<MaterializeSide> Sides;
+  Sides.reserve(OrderedV2N.size());
+  std::size_t PlannedConverts = 0;
+  for (const auto &Ent : OrderedV2N) {
+    MaterializeSide Side;
+    if (!MaterializeBothBounds) {
+      // 只在 UType 层看 lower 解决定极性，不物化。
+      binarysub::UTypePtr LowerUTy = solvedUTy(Ent.Type, true);
+      Side.LowerIsBottom =
+          LowerUTy != nullptr &&
+          std::holds_alternative<binarysub::UBot>(LowerUTy->v);
+      if (ContraVariantValues.count(Ent.Key) != 0 || LowerUTy == nullptr ||
+          Side.LowerIsBottom) {
+        Side.Lower = false;
+        Side.Upper = true;
+      } else {
+        Side.Lower = true;
+        Side.Upper = false;
+      }
+    }
+    PlannedConverts += (Side.Lower ? 1 : 0) + (Side.Upper ? 1 : 0) +
+                       (!Side.Lower && Side.LowerIsBottom ? 1 : 0);
+    Sides.push_back(Side);
+  }
   std::size_t ConvertCount = 0;
-  for (auto &Ent : OrderedV2N) {
+  for (std::size_t Idx = 0; Idx < OrderedV2N.size(); ++Idx) {
+    auto &Ent = OrderedV2N[Idx];
     auto RootLabel = formatTypeBuilderRootLabel(Ent.Key);
-    auto *Lower = convertSolvedType(Ent.Type, true, RootLabel + " lower");
+    // 未物化 lower 只留占位条目（nullptr 或 bottom），不调用 convert()。
+    ast::HType *Lower = nullptr;
+    if (Sides[Idx].Lower || Sides[Idx].LowerIsBottom) {
+      Lower = convertSolvedType(Ent.Type, true, RootLabel + " lower");
+    }
     ValueTypesLower.insert({Ent.Key, Lower});
     ++ConvertCount;
     if (ConvertCount % 5000 == 0) {
-      reportConvertProgress(ConvertCount, V2N.size());
+      reportConvertProgress(ConvertCount, PlannedConverts);
     }
   }
   Timing.Lower = finishGenTypesPhase(PhaseWallStart, PhaseCpuStart);
@@ -463,16 +531,21 @@ ConstraintsGenerator::genTypes(ast::HTypeContext &HCtx,
       }
     }
   }
-  for (auto &Ent : OrderedV2N) {
+  for (std::size_t Idx = 0; Idx < OrderedV2N.size(); ++Idx) {
+    auto &Ent = OrderedV2N[Idx];
     auto RootLabel = formatTypeBuilderRootLabel(Ent.Key);
-    auto *Upper = convertSolvedType(Ent.Type, false, RootLabel + " upper");
+    // 未物化 upper 只留 nullptr 占位条目，不调用 convert()。
+    ast::HType *Upper = nullptr;
+    if (Sides[Idx].Upper) {
+      Upper = convertSolvedType(Ent.Type, false, RootLabel + " upper");
+    }
     ValueTypesUpper.insert({Ent.Key, Upper});
     ++ConvertCount;
     if (ConvertCount % 5000 == 0) {
-      reportConvertProgress(ConvertCount, V2N.size() * 2);
+      reportConvertProgress(ConvertCount, PlannedConverts);
     }
   }
-  reportConvertProgress(V2N.size() * 2, V2N.size() * 2);
+  reportConvertProgress(ConvertCount, PlannedConverts);
   Timing.Upper = finishGenTypesPhase(PhaseWallStart, PhaseCpuStart);
   reportGenTypesStage("upper", Timing.Upper);
 

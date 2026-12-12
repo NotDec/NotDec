@@ -14,11 +14,11 @@ struct struct_1 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=top:64
-[+] @packed_write => lower=(void (*)(top:256))* ; upper=top:64
-[+] const(i256 0)@packed_write::%bb.entry.i4:0 => lower=typedef_0 ; upper=top:256
-[+] const(i256 0)@packed_write::%old:0 => lower=typedef_0 ; upper=top:256
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] @packed_write => lower=(void (*)(top:256))* ; upper=<null>
+[+] const(i256 0)@packed_write::%bb.entry.i4:0 => lower=typedef_0 ; upper=<null>
+[+] const(i256 0)@packed_write::%old:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 1461501637330902918203684832716283019655932542975)@packed_write::%cleared:1 => lower=bottom:256 ; upper=top:256
 [+] const(i256 160)@packed_write::%shifted:1 => lower=bottom:256 ; upper=top:256
 [+] evm_sload::<ret> => lower=bottom:256 ; upper=top:256

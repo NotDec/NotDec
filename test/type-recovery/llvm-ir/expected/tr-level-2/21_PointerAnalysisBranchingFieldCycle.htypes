@@ -16,15 +16,15 @@ struct struct_1 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @main => lower=(bottom:32 (*)(top:32, bool, bool))* ; upper=top:32
-[+] @malloc => lower=(bottom:32 (*)(top:32))* ; upper=top:32
+[+] @main => lower=(bottom:32 (*)(top:32, bool, bool))* ; upper=<null>
+[+] @malloc => lower=(bottom:32 (*)(top:32))* ; upper=<null>
 [+] const(i32 0)@main::%bb.exit.i0:0 => lower=bottom:32 ; upper=top:32
 [+] const(i32 0)@main::%i:0 => lower=bottom:32 ; upper=top:32
 [+] const(i8 1)@main::%bb.short_step.i2:0 => lower=bottom:8 ; upper=top:8
 [+] const(i8 4)@main::%bb.wide_left.i2:0 => lower=bottom:8 ; upper=top:8
 [+] const(i8 5)@main::%bb.wide_right.i2:0 => lower=bottom:8 ; upper=top:8
 [-] main::%base => lower=bottom:32 ; upper=struct_0*
-[+] main::%done => lower=bool ; upper=bool
+[+] main::%done => lower=bool ; upper=<null>
 [+] main::%echo.ptr => lower=bottom:32 ; upper=struct_0*
 [+] main::%i => lower=bottom:32 ; upper=top:32
 [+] main::%i.next => lower=bottom:32 ; upper=top:32
@@ -40,11 +40,10 @@ struct struct_1 {
 [+] main::%wide.right.ptr => lower=bottom:32 ; upper=struct_0*
 [+] main::<ret> => lower=bottom:32 ; upper=top:32
 [-] main::arg0 => lower=bottom:32 ; upper=top:32
-[-] main::arg1 => lower=bool ; upper=bool
-[-] main::arg2 => lower=bool ; upper=bool
+[+] main::arg1 => lower=bool ; upper=<null>
+[+] main::arg2 => lower=bool ; upper=<null>
 [+] malloc::<ret> => lower=bottom:32 ; upper=top:32
 [+] malloc::arg0 => lower=bottom:32 ; upper=top:32
 
 [memory]
 type => top:32
-

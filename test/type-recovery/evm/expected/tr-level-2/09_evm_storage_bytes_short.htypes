@@ -19,11 +19,11 @@ struct struct_2 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:64
-[+] @bytes_short_data => lower=(bottom:256 (*)())* ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] bytes_short_data::%full_len => lower=u256 ; upper=top:256
-[+] bytes_short_data::%is_short => lower=bool ; upper=bool
-[+] bytes_short_data::%len => lower=u256 ; upper=top:256
+[+] @bytes_short_data => lower=(bottom:256 (*)())* ; upper=<null>
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] bytes_short_data::%full_len => lower=u256 ; upper=<null>
+[+] bytes_short_data::%is_short => lower=bool ; upper=<null>
+[+] bytes_short_data::%len => lower=u256 ; upper=<null>
 [+] bytes_short_data::%low => lower=bottom:256 ; upper=top:256
 [+] bytes_short_data::%ret => lower=bottom:256 ; upper=top:256
 [+] bytes_short_data::%short => lower=bottom:256 ; upper=u256
@@ -32,7 +32,7 @@ struct struct_2 {
 [+] bytes_short_data::<ret> => lower=bottom:256 ; upper=top:256
 [+] const(i256 -256)@bytes_short_data::%short:1 => lower=bottom:256 ; upper=top:256
 [+] const(i256 0)@bytes_short_data::%is_short:1 => lower=bottom:256 ; upper=top:256
-[+] const(i256 0)@bytes_short_data::%word:0 => lower=typedef_0 ; upper=top:256
+[+] const(i256 0)@bytes_short_data::%word:0 => lower=typedef_0 ; upper=<null>
 [+] const(i256 1)@bytes_short_data::%full_len:1 => lower=bottom:256 ; upper=u256
 [+] const(i256 1)@bytes_short_data::%low:1 => lower=bottom:256 ; upper=top:256
 [+] const(i256 127)@bytes_short_data::%short_len:1 => lower=bottom:256 ; upper=top:256

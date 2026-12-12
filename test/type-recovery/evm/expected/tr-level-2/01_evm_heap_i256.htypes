@@ -4,11 +4,11 @@
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:256
-[+] @calloc => lower=(bottom:256 (*)(top:256, top:256))* ; upper=top:256
-[+] @calloc_unbounded => lower=(bottom:256 (*)())* ; upper=top:256
-[+] @evm_return => lower=(void (*)(top:256, top:256, top:256))* ; upper=top:256
-[+] @main => lower=(void (*)(top:256))* ; upper=top:256
-[+] @notdec_evm_finalize_alloc => lower=(void (*)(top:256, top:256))* ; upper=top:256
+[+] @calloc => lower=(bottom:256 (*)(top:256, top:256))* ; upper=<null>
+[+] @calloc_unbounded => lower=(bottom:256 (*)())* ; upper=<null>
+[+] @evm_return => lower=(void (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @main => lower=(void (*)(top:256))* ; upper=<null>
+[+] @notdec_evm_finalize_alloc => lower=(void (*)(top:256, top:256))* ; upper=<null>
 [+] calloc::<ret> => lower=bottom:256 ; upper=top:256
 [+] calloc::arg0 => lower=bottom:256 ; upper=top:256
 [+] calloc::arg1 => lower=bottom:256 ; upper=top:256
@@ -31,4 +31,3 @@
 type => top:256
 
 [storage]
-

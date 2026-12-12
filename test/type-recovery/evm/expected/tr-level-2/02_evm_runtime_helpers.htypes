@@ -8,17 +8,17 @@ typedef u256 typedef_1; /* semantic primitive lattice node: prim.uint256.evm.add
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:256
-[+] @evm_call => lower=(bottom:256 (*)(top:256, top:256, top:256, top:256, top:256, top:256, top:256, top:256, top:256, top:256))* ; upper=top:256
-[+] @evm_log1 => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=top:256
-[+] @main => lower=(typedef_0 (*)(top:256, top:256, top:256))* ; upper=top:256
-[+] @notdec_evm_alloc => lower=(bottom:256 (*)(top:256))* ; upper=top:256
-[+] @notdec_evm_alloc_unbounded => lower=(bottom:256 (*)())* ; upper=top:256
-[+] @notdec_evm_finalize_alloc => lower=(void (*)(top:256, top:256))* ; upper=top:256
-[+] const(i256 0)@main::%ok:5 => lower=typedef_0 ; upper=top:256
-[+] const(i256 1)@main::%ok:4 => lower=typedef_1 ; upper=top:256
-[+] const(i256 100000)@main::%ok:3 => lower=typedef_0 ; upper=top:256
-[+] const(i256 32)@main::%ok:7 => lower=typedef_0 ; upper=top:256
-[+] const(i256 64)@main::%ok:9 => lower=typedef_0 ; upper=top:256
+[+] @evm_call => lower=(bottom:256 (*)(top:256, top:256, top:256, top:256, top:256, top:256, top:256, top:256, top:256, top:256))* ; upper=<null>
+[+] @evm_log1 => lower=(void (*)(top:256, top:256, top:256, top:256))* ; upper=<null>
+[+] @main => lower=(typedef_0 (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @notdec_evm_alloc => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @notdec_evm_alloc_unbounded => lower=(bottom:256 (*)())* ; upper=<null>
+[+] @notdec_evm_finalize_alloc => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] const(i256 0)@main::%ok:5 => lower=typedef_0 ; upper=<null>
+[+] const(i256 1)@main::%ok:4 => lower=typedef_1 ; upper=<null>
+[+] const(i256 100000)@main::%ok:3 => lower=typedef_0 ; upper=<null>
+[+] const(i256 32)@main::%ok:7 => lower=typedef_0 ; upper=<null>
+[+] const(i256 64)@main::%ok:9 => lower=typedef_0 ; upper=<null>
 [+] const(i256 7)@main::%bb.entry.i2:0 => lower=bottom:256 ; upper=top:256
 [+] evm_call::<ret> => lower=bottom:256 ; upper=top:256
 [+] evm_call::arg0 => lower=bottom:256 ; upper=top:256
@@ -37,9 +37,9 @@ typedef u256 typedef_1; /* semantic primitive lattice node: prim.uint256.evm.add
 [+] evm_log1::arg3 => lower=bottom:256 ; upper=top:256
 [-] main::%buf.addr => lower=bottom:256 ; upper=ptr<load=void, store=void, psize=256>
 [+] main::%buf.ptr => lower=bottom:256 ; upper=ptr<load=void, store=void, psize=256>
-[+] main::%ok => lower=typedef_0 ; upper=top:256
+[+] main::%ok => lower=typedef_0 ; upper=<null>
 [-] main::%scratch.addr => lower=bottom:256 ; upper=top:256
-[+] main::<ret> => lower=typedef_0 ; upper=top:256
+[+] main::<ret> => lower=typedef_0 ; upper=<null>
 [+] main::arg0 => lower=bottom:256 ; upper=top:256
 [+] main::arg1 => lower=bottom:256 ; upper=top:256
 [+] main::arg2 => lower=bottom:256 ; upper=top:256

@@ -9,17 +9,17 @@ struct struct_0 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @isFloat => lower=(void (*)(f32))* ; upper=(void (*)(f32))*
-[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=top:32
-[+] @ptrFloat => lower=(void (*)('h:32 & struct_0*))* ; upper=(void (*)(bottom:32))*
+[+] @isFloat => lower=(void (*)(f32))* ; upper=<null>
+[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=<null>
+[+] @ptrFloat => lower=(void (*)('h:32 & struct_0*))* ; upper=<null>
 [+] const(i32 0)@main::%bb.allocator.i3:0 => lower=bottom:32 ; upper=top:32
-[+] isFloat::arg0 => lower=f32 ; upper=f32
+[+] isFloat::arg0 => lower=f32 ; upper=<null>
 [+] main::%stack => lower=bottom:32 ; upper='h:32 & struct_0*
 [-] main::%stackPtr => lower=bottom:32 ; upper='h:32 & struct_0*
 [+] main::<ret> => lower=bottom:32 ; upper=top:32
 [+] main::arg0 => lower=bottom:32 ; upper=top:32
 [+] main::arg1 => lower=bottom:32 ; upper=top:32
-[+] ptrFloat::%f1 => lower=f32 ; upper=f32
+[+] ptrFloat::%f1 => lower=f32 ; upper=<null>
 [+] ptrFloat::%v1 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
 [+] ptrFloat::%v2 => lower=bottom:32 ; upper=ptr<load=f32, store=void, psize=32>
 [+] ptrFloat::%v3 => lower=bottom:32 ; upper='h:32 & struct_0*

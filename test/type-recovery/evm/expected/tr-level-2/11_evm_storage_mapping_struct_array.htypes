@@ -37,10 +37,10 @@ struct struct_6 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=struct_0*
-[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=top:64
-[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=top:64
-[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=top:64
-[+] @mapping_struct_array => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=top:64
+[+] @evm_sha3 => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=<null>
+[+] @evm_sload => lower=(bottom:256 (*)(top:256))* ; upper=<null>
+[+] @evm_sstore => lower=(void (*)(top:256, top:256))* ; upper=<null>
+[+] @mapping_struct_array => lower=(bottom:256 (*)(top:256, top:256, top:256))* ; upper=<null>
 [+] addr(0x20) => lower=bottom:256 ; upper=top:256
 [+] const(i256 4)@mapping_struct_array::%bb.entry.i1:0 => lower=bottom:256 ; upper=top:256
 [+] const(ptr null)@mapping_struct_array::%bb.entry.i0:1 => lower=bottom:64 ; upper=ptr<load=void, store=void, psize=256>
@@ -54,11 +54,11 @@ struct struct_6 {
 [+] evm_sload::arg0 => lower=bottom:256 ; upper=top:256
 [+] evm_sstore::arg0 => lower=bottom:256 ; upper=top:256
 [+] evm_sstore::arg1 => lower=bottom:256 ; upper=top:256
-[+] mapping_struct_array::%history => lower=typedef_0 ; upper=top:256
+[+] mapping_struct_array::%history => lower=typedef_0 ; upper=<null>
 [+] mapping_struct_array::%len => lower=bottom:256 ; upper=top:256
 [+] mapping_struct_array::%r => lower=bottom:256 ; upper=top:256
-[+] mapping_struct_array::%slot.load => lower=typedef_0 ; upper=top:256
-[+] mapping_struct_array::%slot.store => lower=typedef_0 ; upper=top:256
+[+] mapping_struct_array::%slot.load => lower=typedef_0 ; upper=<null>
+[+] mapping_struct_array::%slot.store => lower=typedef_0 ; upper=<null>
 [+] mapping_struct_array::%y => lower=bottom:256 ; upper=top:256
 [+] mapping_struct_array::<ret> => lower=bottom:256 ; upper=top:256
 [+] mapping_struct_array::arg0 => lower=bottom:256 ; upper=top:256
@@ -71,4 +71,3 @@ type => struct_0*
 [storage]
 decl => struct_1
 type => struct_1
-

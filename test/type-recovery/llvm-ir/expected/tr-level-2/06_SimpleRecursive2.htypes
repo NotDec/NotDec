@@ -12,8 +12,8 @@ struct rec_14 {
 
 [types]
 [+] <null-value> => lower=<null> ; upper=top:32
-[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=top:32
-[+] @rec1 => lower=(void (*)(ptr<load=rec_12*, store=void, psize=32>))* ; upper=(void (*)(bottom:32))*
+[+] @main => lower=(bottom:32 (*)(top:32, top:32))* ; upper=<null>
+[+] @rec1 => lower=(void (*)(ptr<load=rec_12*, store=void, psize=32>))* ; upper=<null>
 [+] const(i32 0)@main::%bb.allocator.i3:0 => lower=bottom:32 ; upper=top:32
 [-] main::%bb.allocator.i0 => lower=bottom:32 ; upper=rec_14*
 [+] main::%bb.allocator.i1 => lower=bottom:32 ; upper=rec_14*
@@ -26,4 +26,3 @@ struct rec_14 {
 
 [memory]
 type => top:32
-
