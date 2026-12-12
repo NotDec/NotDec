@@ -166,5 +166,10 @@
      - P1-only（`20261212-fortune-p1only`，`NOTDEC_MATERIALIZE_BOTH_BOUNDS=1`）：`catalog_decls=77`（59 struct / 18 union），`layout_groups=5`（−24 decls，−13 unions，−12 layout_groups）；
      - P1+P2（`20261212-fortune-p1p2`，默认）：`catalog_decls=75`（57 struct / 18 union），`layout_groups=3`（再 −2 structs，−2 layout_groups）。
    - 验证：`cmake --build build --target notdec ConstraintsGeneratorTest TypeBuilderTest phi-demote-test` 退出码 0；44 项类型恢复/EVM/phi-demote ctest 全部通过；`NOTDEC_MATERIALIZE_BOTH_BOUNDS=1` 下旧 golden 全部通过。
+6. **`TypeRefCollector::processType` 修复（`external/NotDec-llvm2c`）**：
+   - 根因：`fortune` 真实 bin2llvm IR 触发 `clang::BitIntType`（`unsigned _BitInt(56)`），原 `TypeRefCollector::processType` 未处理而落入 `assert(false && "Unhandled Type!")`。
+   - 改动：`external/NotDec-llvm2c/lib/notdec-llvm2c/ASTManager.cpp`（`+79/-1`）补齐 `BitIntType`、`EnumType`、`VectorType`/`ComplexType`/`AtomicType`/`ParenType`/`AdjustedType`/`AttributedType` 等 Clang 22 合法类型分支及糖衣兜底。
+   - 验证：`cmake --build build --target notdec` 退出码 0；`notdec.type_recovery.*` 4/4 与 `structuring-source-cases` 通过；`fortune` 在 `--filter-unused-definitions` 下一次通过（`runs/20261212-fortune-filtered`，`filter_fallback_used=false`，`filter_unused_effective=true`，wall `0.966s`），**`C Decls` 从 75 降至 49（32 struct + 17 union，−34.7%；相较基线 101 降幅 −51.5%）**，`clang` 语法错误保持 8/44 无新增，`ValueTypes.txt` 与 baseline 逐字节一致。
+
 
 
