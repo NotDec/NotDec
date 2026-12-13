@@ -156,6 +156,8 @@ add_evm_solidity_source_suite(
 	evm/solidity-source/manifest.json
 )
 
+add_subdirectory(wide-const-store-to-memset)
+
 add_type_recovery_suite(
 	notdec.type_recovery.llvm_ir.tr_level_2
 	type-recovery/llvm-ir/manifest.json

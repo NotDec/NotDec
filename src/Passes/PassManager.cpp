@@ -46,6 +46,7 @@
 
 #include "Passes/AllocAnnotator.h"
 #include "Passes/FreePhiSplitPass.h"
+#include "Passes/WideConstStoreToMemsetPass.h"
 #include "Passes/DangerousTypePatternScan.h"
 #include "Passes/MemsetStoreFuser.h"
 #include "Passes/MemOpMatcher.h"
@@ -75,6 +76,14 @@ namespace notdec::passes {
 using namespace llvm;
 
 namespace {
+
+// PipelineOptions::FrozenTRInputIR for the pipeline currently being built.
+// add_type_recovery_passes() only receives (level, SplitFreePhi), so
+// build_passes() records the frozen flag here while it assembles the
+// pipeline; WideConstStoreToMemsetPass honours it (frozen TR-input IR must
+// stay byte-identical to the staged input). Pipelines are built
+// synchronously on one thread, and the flag is reset on every build.
+thread_local bool FrozenTRInputIRForCurrentPipeline = false;
 
 // The middle-end passes currently encode Wasm lowering assumptions. Keep the
 // target split explicit so native source IR can run type recovery without
@@ -117,6 +126,8 @@ PassEnv::PassEnv(Module &Mod)
   PIC.addClassToPassName("notdec::DangerousTypePatternScan",
                          "dangerous-type-pattern-scan");
   PIC.addClassToPassName("notdec::FreePhiSplitPass", "free-phi-split");
+  PIC.addClassToPassName("notdec::WideConstStoreToMemsetPass",
+                         "wide-const-store-to-memset");
   PIC.addClassToPassName("notdec::mlsub::PolymorphicMarkingPass",
                          "mlsub-polymorphic-marking");
   PIC.addClassToPassName("notdec::mlsub::MLsubRecoveryMain",
@@ -285,6 +296,14 @@ void PassEnv::add_type_recovery_passes(int level, bool SplitFreePhi) {
   // field access and block struct-pointer merge policies.
   MPM.addPass(
       createModuleToFunctionPassAdaptor(ScalarizerPass(ScalarizerOptions)));
+  // Rewrite wide repeated-byte constant stores (`store i128 0`, ...) to
+  // memset so type recovery does not invent a wide struct field for a bulk
+  // fill. Skipped for frozen TR-input IR and on the EVM pipeline
+  // (SplitFreePhi is false there), mirroring FreePhiSplitPass placement.
+  if (SplitFreePhi && !FrozenTRInputIRForCurrentPipeline) {
+    MPM.addPass(
+        createModuleToFunctionPassAdaptor(WideConstStoreToMemsetPass()));
+  }
   if (SplitFreePhi) {
     MPM.addPass(createModuleToFunctionPassAdaptor(FreePhiSplitPass()));
   }
@@ -320,6 +339,7 @@ void PassEnv::add_type_recovery_passes(int level, bool SplitFreePhi) {
 }
 
 bool PassEnv::build_passes(const PipelineOptions &Opts, std::string &Error) {
+  FrozenTRInputIRForCurrentPipeline = Opts.FrozenTRInputIR;
   MergeEvalDir = Opts.MergeEvalDir;
   MergeEvalOracle = Opts.MergeEvalOracle;
   EmitPostConstraintState = Opts.EmitPostConstraintState;

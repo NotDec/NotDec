@@ -26,6 +26,7 @@ add_library(notdec-typerecovery STATIC
 	# Type recovery itself.
 	Passes/DangerousTypePatternScan.cpp
 	Passes/FreePhiSplitPass.cpp
+	Passes/WideConstStoreToMemsetPass.cpp
 	# Memory-op cleanup the microsub2 pipeline runs before type recovery.
 	Passes/MemsetStoreFuser.cpp
 	Passes/SemanticNames.cpp
