@@ -120,7 +120,7 @@ Agent 基于冻结 LLVM IR、自动基线产物（`out.c`、`type-catalog.json`�
 ```
 
 约束：
-- `types[]`：通过 `anchor` 定位该值最外层的 `struct`/`union` decl；`fields` 键为**十进制字节偏移字符串**（如 `"16"`）；
+- `types[]`：通过 `anchor` 定位该值最外层的 `struct`/`union` decl；`fields` 键支持顶层十进制字节偏移（如 `"16"`）、点分嵌套路径（如 `"64.4"`，遇到 `union` 时自动匹配唯一含该偏移的非 padding 分支，歧义时用 `"64[0].4"` 按 0 起分支索引显式消歧），也支持精确匹配 `padding` 字段起点直接重命名（如 `"104": "parent"`）；
   只能使用 `type-catalog.json` 中 `anchors` 非空的 decl（仅 `llvm_value` / `return_value` 可作稳定 anchor）；
 - `values[]`：给函数（`@FUN_xxxx`）、形参（`FUN_xxxx::arg0`）或局部变量命名；
 - 所有名字必须是合法 C 标识符（`[A-Za-z_][A-Za-z0-9_]*`），且不能是 C11/C23 关键字（如 `int`、`register`、`restrict`、`bool` 等）；
@@ -132,6 +132,13 @@ Agent 基于冻结 LLVM IR、自动基线产物（`out.c`、`type-catalog.json`�
 
 ### Step 1 — 盘点基线
 
+0. **优先生成/阅读预生成证据包**（避免手写脚本反复解析产物）：
+   ```bash
+   python3 /sn640/NotDec-typerec-bench/scripts/tr_evidence.py \
+     --baseline-dir <auto-dir> [--binary <stripped-binary>] \
+     -o <out-dir>/evidence.md
+   ```
+   `evidence.md` 已汇总基线指标、带 `base`/`offset-add`/`ram-ptr`/`stack-slot`/`load-base`/`malloc-base`/`arg` 角色标注的锚定 decl 表、auto merge groups、跨函数未合并调用候选，以及（提供 `--binary` 时）IR 常量 RAM 地址对应的 `.rodata` 字符串。
 1. 读 `metrics.json`（关注 `catalog_decls`、`catalog_structs`、`catalog_unions`、`layout_groups`、
    `c_decls_total`、`pndiff_warns`、`merge_groups`、`clang_exit_code`）。
 2. 若 `pndiff_warns > 0`，先读 `PNDiffWarn.txt`，优先排查未决指针/整数告警。
@@ -168,7 +175,17 @@ Agent 基于冻结 LLVM IR、自动基线产物（`out.c`、`type-catalog.json`�
 
 **注意**：`list` 模式下**禁止**传 `--emit-merge-list`（`notdec` 校验层会直接报错拒绝）。
 
-单次重跑命令模板（假设输入为 `$INPUT_LL`，输出目录为 `$OUT_DIR`，配置为 `$SEMANTIC_JSON`）：
+优先使用一键验证器（自动完成 JSON 前置校验、重跑 `notdec` + LLVM 22 `clang`、输出相对基线的紧凑 delta 与函数签名变化）：
+
+```bash
+python3 /sn640/NotDec-typerec-bench/scripts/verify_tr_config.py \
+  --input "$INPUT_LL" \
+  --semantic "$SEMANTIC_JSON" \
+  --baseline-dir <auto-dir> \
+  --out-dir "$OUT_DIR"
+```
+
+手工等价命令模板（验证器不可用时，假设输入为 `$INPUT_LL`，输出目录为 `$OUT_DIR`，配置为 `$SEMANTIC_JSON`）：
 
 ```bash
 NOTDEC=/sn640/NotDec/build/bin/notdec

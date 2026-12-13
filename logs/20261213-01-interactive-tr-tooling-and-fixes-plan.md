@@ -77,11 +77,16 @@
      - `fortune` 合并 `malloc(128)`（`FUN_3470::%bb.bb_3730.i2`）复现：`FUN_32e0/FUN_4750/FUN_49e0/FUN_4d20/FUN_4db0/FUN_5040` 六个核心函数首参全部从 `unsigned long` 修复为 `struct ... *`，`lossy lowering ... struct ...* to u64` 从 22 条降至 **0 条**，且 `work/ValueTypes.txt` 与 `ValueHTypes.txt` 与改动前逐字节一致。
    - **合流**：已在 `external/NotDec-llvm2c` 提交并 fast-forward 到 `main`（`5c63288`），释放 `worktrees/NotDec1` 并更新主仓库 `build/bin/notdec`。
 
-4. **T4（已完成、审计通过并合入 `external/binarysub` `main`）**：
+4. **T4（已完成、审计通过并合入 `external/binarysub` `main` `915c97d`）**：
    - 改动：`external/binarysub/include/binarysub/HType.h:449`（`PointerType` 构造 `SimpleType(TK_Pointer, Canon, IsConst, PointerSize)` 修正参数传反）、`external/binarysub/src/binarysub-test.cpp`（+34 行，`test_pointer_type_bitsize_and_const` 验证 64/32 位宽与 `isConst()`）。
    - 验证：`external/binarysub` 全部单测通过（`All tests passed!`，A/B 确认未修前在 `getBitSize() == 64` 处 abort）；NotDec 关联 `ctest -R 'ConstraintsGenerator|TypeBuilder|phi-demote|notdec\.type_recovery\.'` **13/13 passed**（2.29s）。
 
-5. **待用户确认项（不擅自派发）**：
-   - **D1（算法/Pass 变动）**：16B 常量零写（`store i128 0` / SSE 零初始化）改写为 `llvm.memset` 的 Pass 位置与 `--frozen-tr-input-ir` 边界；
-   - **D2（接口/Schema 变动）**：`NameBindings` 嵌套字段路径命名与 padding 槽位重命名范围；
-   - **D3（核心算法变动）**：按用户要求暂缓。
+5. **D1（经用户确认方案 A 后由 `dsh` 实现、审计通过并快进合入 `v2` `677ca83b`）**：
+   - 改动：新增 `include/notdec/Passes/WideConstStoreToMemsetPass.h`、`src/Passes/WideConstStoreToMemsetPass.cpp`（155 行）；在 `src/CMakeLists.txt` 与 `src/Passes/PassManager.cpp` 注册并挂载到 `add_type_recovery_passes`（`SplitFreePhi && !FrozenTRInputIRForCurrentPipeline`，跳过 EVM 与 `--frozen-tr-input-ir`）；新增 `test/wide-const-store-to-memset/WideConstStoreToMemsetPassTest.cpp`（6 个单测）。
+   - 验证：`worktrees/NotDec1` `ctest` **12/12 passed**；`fortune` `auto` 基线：`catalog_decls` 75→66、`catalog_unions` 18→13、`c_unions` 17→12，`FUN_3470` 4 处 `*(__int128 *)... = 0;` 改写为 `memset(..., 0, 16)`；`--frozen-tr-input-ir` 复跑保持原样。
+
+6. **D2（经用户确认后由 `dsh` 实现、审计通过并快进合入 `v2`）**：
+   - 改动：`include/notdec/TypeRecovery/NameBindings.h`（+31/-1，`FieldNameBinding::PathSegment`、`parseFieldPath`、`fieldBindingPathText`）、`src/TypeRecovery/NameBindings.cpp`（+322/-32，点分嵌套路径解析、`resolveFieldPath` 支持 struct 直下 / union 唯一分支自动匹配 / `offset[branchIdx].sub` 显式消歧、精确匹配 padding 起点重命名并置 `isPadding=false`）；新增 `test/NameBindingsTest.cpp`（10 个单测）。
+   - 验证：`worktrees/NotDec2` `ctest` **16/16 passed**；`fortune` 实测新增 `"64.4"/"64.8"/"64.12"/"104"` 后 `names-applied.json` 为 **45 applied / 0 diagnostics**，`out.c` 中 `num_str`/`max_length`/`min_length`/`parent` 全部生效。
+
+7. **D3**：按用户要求暂缓。
