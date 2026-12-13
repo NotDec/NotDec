@@ -1,6 +1,7 @@
 #include "notdec/TypeRecovery/NameBindings.h"
 
 #include <algorithm>
+#include <functional>
 #include <map>
 #include <set>
 #include <string>
@@ -315,7 +316,310 @@ std::string describeOffsets(const std::vector<ast::FieldDecl *> &Fields) {
   return Text;
 }
 
+std::string renderPathSegment(const FieldNameBinding::PathSegment &Seg) {
+  std::string Text = std::to_string(Seg.Offset);
+  if (Seg.BranchIdx) {
+    Text += "[" + std::to_string(*Seg.BranchIdx) + "]";
+  }
+  return Text;
+}
+
+// 把 Path 渲染成文本；BranchSeg/BranchOverride 用来生成"显式分支"提示，
+// 例如把 "64.4" 的第 0 段改成 branch 1 后得到 "64[1].4"。
+std::string renderPath(
+    const std::vector<FieldNameBinding::PathSegment> &Path,
+    std::optional<size_t> BranchSeg = std::nullopt,
+    int64_t BranchOverride = 0) {
+  std::string Text;
+  for (size_t I = 0; I < Path.size(); ++I) {
+    if (I != 0) {
+      Text += ".";
+    }
+    auto Seg = Path[I];
+    if (BranchSeg && *BranchSeg == I) {
+      Seg.BranchIdx = BranchOverride;
+    }
+    Text += renderPathSegment(Seg);
+  }
+  return Text;
+}
+
+ast::FieldDecl *findFieldAt(ast::TypedDecl *Decl, int64_t Offset) {
+  for (ast::FieldDecl *Field : declFields(Decl)) {
+    if (static_cast<int64_t>(Field->R.Start) == Offset) {
+      return Field;
+    }
+  }
+  return nullptr;
+}
+
+// 沿点分路径定位目标字段。逐段语义：
+//  - 普通段：字段类型经 outermostDecl（typedef/指针/递归等）解开后若是
+//    RecordDecl，直接在其中找下一段偏移；若是 UnionDecl，则按下一段
+//    偏移自动匹配分支——成员类型为 RecordDecl 且子偏移存在非 padding
+//    字段的分支才算候选，恰好一个才命中，多个则报歧义 error；
+//  - 带 [branchIdx] 的段：字段类型必须是 UnionDecl，取第 branchIdx 个
+//    成员，其类型再解开后（末段时成员本身即目标）继续下一段；
+//  - 子偏移为 0 且没有子 RecordDecl 候选时，退回 union 自身成员：
+//    末段返回该成员本身，非末段则解开其类型继续（子 RecordDecl 的
+//    精确匹配优先于这个兜底）。
+ast::FieldDecl *resolveFieldPath(
+    ast::TypedDecl *TopDecl,
+    const std::vector<FieldNameBinding::PathSegment> &Path,
+    const std::string &PathText, std::string &Error) {
+  std::function<ast::FieldDecl *(ast::TypedDecl *, size_t)> Resolve =
+      [&](ast::TypedDecl *Cur, size_t Idx) -> ast::FieldDecl * {
+    const auto &Seg = Path[Idx];
+    const bool IsLast = Idx + 1 == Path.size();
+    ast::FieldDecl *Field = findFieldAt(Cur, Seg.Offset);
+    if (Field == nullptr) {
+      Error = "no field starts at byte offset " + std::to_string(Seg.Offset) +
+              " in '" + Cur->getName() +
+              "' while resolving field path '" + PathText +
+              "' (available: " + describeOffsets(declFields(Cur)) + ")";
+      return nullptr;
+    }
+    if (IsLast && !Seg.BranchIdx) {
+      return Field;
+    }
+    ast::TypedDecl *FieldDeclTy =
+        Field->Type != nullptr ? outermostDecl(Field->Type) : nullptr;
+    if (Seg.BranchIdx) {
+      auto *UD =
+          FieldDeclTy != nullptr ? FieldDeclTy->getAs<ast::UnionDecl>() : nullptr;
+      if (UD == nullptr) {
+        Error = "field path segment '" + renderPathSegment(Seg) +
+                "' in '" + PathText +
+                "' uses a branch index, but the field at byte offset " +
+                std::to_string(Seg.Offset) + " in '" + Cur->getName() +
+                "' is not a union";
+        return nullptr;
+      }
+      auto &Members = UD->getMembers();
+      if (*Seg.BranchIdx < 0 ||
+          *Seg.BranchIdx >= static_cast<int64_t>(Members.size())) {
+        Error = "field path '" + PathText + "' branch index [" +
+                std::to_string(*Seg.BranchIdx) + "] is out of range for union '" +
+                UD->getName() + "' with " + std::to_string(Members.size()) +
+                " member(s)";
+        return nullptr;
+      }
+      ast::FieldDecl *Member =
+          &Members[static_cast<size_t>(*Seg.BranchIdx)];
+      if (IsLast) {
+        return Member;
+      }
+      ast::TypedDecl *MemberDecl =
+          Member->Type != nullptr ? outermostDecl(Member->Type) : nullptr;
+      if (MemberDecl == nullptr) {
+        Error = "field path '" + PathText + "' branch [" +
+                std::to_string(*Seg.BranchIdx) + "] of union '" +
+                UD->getName() +
+                "' does not lead to a struct/union; cannot resolve the "
+                "remaining path";
+        return nullptr;
+      }
+      return Resolve(MemberDecl, Idx + 1);
+    }
+    // IsLast 已在上面返回，这里是中间段且没有显式分支。
+    if (FieldDeclTy == nullptr) {
+      Error = "field at byte offset " + std::to_string(Seg.Offset) +
+              " in '" + Cur->getName() +
+              "' has no struct/union type; cannot resolve nested field "
+              "path '" +
+              PathText + "'";
+      return nullptr;
+    }
+    if (auto *RD = FieldDeclTy->getAs<ast::RecordDecl>()) {
+      return Resolve(RD, Idx + 1);
+    }
+    auto *UD = FieldDeclTy->getAs<ast::UnionDecl>();
+    if (UD == nullptr) {
+      Error = "field at byte offset " + std::to_string(Seg.Offset) +
+              " in '" + Cur->getName() + "' of type '" +
+              FieldDeclTy->getName() +
+              "' is neither struct nor union; cannot resolve nested field "
+              "path '" +
+              PathText + "'";
+      return nullptr;
+    }
+    const auto &Next = Path[Idx + 1];
+    auto &Members = UD->getMembers();
+    struct Candidate {
+      size_t Branch;
+      ast::RecordDecl *Decl;
+    };
+    std::vector<Candidate> Candidates;
+    for (size_t Mi = 0; Mi < Members.size(); ++Mi) {
+      ast::FieldDecl *Member = &Members[Mi];
+      if (Member->Type == nullptr) {
+        continue;
+      }
+      ast::TypedDecl *MemberDecl = outermostDecl(Member->Type);
+      auto *RD =
+          MemberDecl != nullptr ? MemberDecl->getAs<ast::RecordDecl>() : nullptr;
+      if (RD == nullptr) {
+        continue;
+      }
+      ast::FieldDecl *Sub = findFieldAt(RD, Next.Offset);
+      if (Sub != nullptr && !Sub->isPadding) {
+        Candidates.push_back(Candidate{Mi, RD});
+      }
+    }
+    if (Candidates.size() == 1) {
+      return Resolve(Candidates.front().Decl, Idx + 1);
+    }
+    if (Candidates.size() > 1) {
+      std::string Hints;
+      for (const Candidate &Cand : Candidates) {
+        if (!Hints.empty()) {
+          Hints += ", ";
+        }
+        Hints += "'" + renderPath(Path, Idx, static_cast<int64_t>(Cand.Branch)) +
+                 "'";
+      }
+      Error = "ambiguous nested field path '" + PathText +
+              "': sub-offset " + std::to_string(Next.Offset) +
+              " matches a non-padding field in " +
+              std::to_string(Candidates.size()) + " branch(es) of union '" +
+              UD->getName() +
+              "'; specify the branch explicitly, e.g. " + Hints;
+      return nullptr;
+    }
+    if (Next.Offset == 0) {
+      std::vector<size_t> MemberMatches;
+      for (size_t Mi = 0; Mi < Members.size(); ++Mi) {
+        if (static_cast<int64_t>(Members[Mi].R.Start) == 0) {
+          MemberMatches.push_back(Mi);
+        }
+      }
+      if (MemberMatches.size() == 1) {
+        ast::FieldDecl *Member = &Members[MemberMatches.front()];
+        if (Idx + 1 == Path.size() - 1) {
+          return Member;
+        }
+        ast::TypedDecl *MemberDecl =
+            Member->Type != nullptr ? outermostDecl(Member->Type) : nullptr;
+        if (MemberDecl != nullptr) {
+          return Resolve(MemberDecl, Idx + 2);
+        }
+      } else if (MemberMatches.size() > 1) {
+        std::string Hints;
+        for (size_t Mi : MemberMatches) {
+          if (!Hints.empty()) {
+            Hints += ", ";
+          }
+          Hints += "'" +
+                   renderPath(Path, Idx, static_cast<int64_t>(Mi)) + "'";
+        }
+        Error = "ambiguous nested field path '" + PathText +
+                "': sub-offset 0 matches " +
+                std::to_string(MemberMatches.size()) +
+                " member(s) of union '" + UD->getName() +
+                "'; specify the branch explicitly, e.g. " + Hints;
+        return nullptr;
+      }
+    }
+    Error = "no branch of union '" + UD->getName() +
+            "' (field at byte offset " + std::to_string(Seg.Offset) +
+            " in '" + Cur->getName() +
+            "') has a non-padding field at sub-offset " +
+            std::to_string(Next.Offset) + " while resolving field path '" +
+            PathText + "'; specify a branch explicitly, e.g. '" +
+            renderPath(Path, Idx, 0) + "'";
+    return nullptr;
+  };
+  return Resolve(TopDecl, 0);
+}
+
 } // namespace
+
+bool parseFieldPath(llvm::StringRef Text,
+                    std::vector<FieldNameBinding::PathSegment> &Out,
+                    std::string &Error) {
+  Out.clear();
+  if (Text.empty()) {
+    Error = "field path is empty";
+    return false;
+  }
+  const size_t N = Text.size();
+  size_t Pos = 0;
+  auto ReadNonNegative = [&](size_t Begin, size_t End, const char *What,
+                             int64_t &Value) -> bool {
+    llvm::StringRef Num = Text.substr(Begin, End - Begin);
+    if (!llvm::to_integer(Num, Value)) {
+      Error = std::string(What) + " '" + Num.str() + "' is out of range";
+      return false;
+    }
+    return true;
+  };
+  while (Pos < N) {
+    const size_t OffsetBegin = Pos;
+    while (Pos < N && Text[Pos] >= '0' && Text[Pos] <= '9') {
+      ++Pos;
+    }
+    if (Pos == OffsetBegin) {
+      Error = "segment at character " + std::to_string(OffsetBegin) +
+              " must start with a non-negative decimal offset";
+      return false;
+    }
+    FieldNameBinding::PathSegment Seg;
+    if (!ReadNonNegative(OffsetBegin, Pos, "offset", Seg.Offset)) {
+      return false;
+    }
+    if (Pos < N && Text[Pos] == '[') {
+      ++Pos;
+      const size_t BranchBegin = Pos;
+      while (Pos < N && Text[Pos] >= '0' && Text[Pos] <= '9') {
+        ++Pos;
+      }
+      if (Pos == BranchBegin) {
+        Error = "branch index must be a non-negative decimal integer";
+        return false;
+      }
+      int64_t Branch = 0;
+      if (!ReadNonNegative(BranchBegin, Pos, "branch index", Branch)) {
+        return false;
+      }
+      if (Pos >= N || Text[Pos] != ']') {
+        Error = "missing closing ']' after branch index";
+        return false;
+      }
+      ++Pos;
+      Seg.BranchIdx = Branch;
+    }
+    Out.push_back(Seg);
+    if (Pos == N) {
+      break;
+    }
+    if (Text[Pos] != '.') {
+      Error = std::string("unexpected character '") + Text[Pos] +
+              "' at character " + std::to_string(Pos) +
+              " (expected '.' or '[')";
+      return false;
+    }
+    ++Pos;
+    if (Pos == N) {
+      Error = "trailing '.' with an empty segment";
+      return false;
+    }
+  }
+  if (Out.empty()) {
+    Error = "field path is empty";
+    return false;
+  }
+  return true;
+}
+
+std::string fieldBindingPathText(const FieldNameBinding &Binding) {
+  if (!Binding.PathText.empty()) {
+    return Binding.PathText;
+  }
+  if (!Binding.Path.empty()) {
+    return renderPath(Binding.Path);
+  }
+  return std::to_string(Binding.Offset);
+}
 
 void ApplyReport::add(llvm::StringRef Level, llvm::StringRef Anchor,
                       llvm::StringRef Message) {
@@ -467,20 +771,14 @@ bool loadNameBindings(llvm::StringRef Path, NameBindings &Out,
         for (const auto &Field : *Fields) {
           FieldNameBinding FB;
           llvm::StringRef Key = Field.first;
-          if (Key.empty() || !std::all_of(Key.begin(), Key.end(),
-                                          [](char Ch) {
-                                            return Ch >= '0' && Ch <= '9';
-                                          })) {
+          std::string PathError;
+          if (!parseFieldPath(Key, FB.Path, PathError)) {
             Error = Where + " fields key '" + Key.str() +
-                    "' must be a non-negative byte offset";
+                    "' is not a valid field path: " + PathError;
             return false;
           }
-          int64_t Offset = 0;
-          if (!llvm::to_integer(Key, Offset)) {
-            Error = Where + " fields key '" + Key.str() + "' is out of range";
-            return false;
-          }
-          FB.Offset = Offset;
+          FB.Offset = FB.Path.front().Offset;
+          FB.PathText = Key.str();
           auto FieldName = Field.second.getAsString();
           if (!FieldName) {
             Error = Where + " fields['" + Key.str() + "'] must be a string";
@@ -599,27 +897,19 @@ ApplyReport applyTypeNames(const NameBindings &Bindings, llvm::Module &M,
     if (Binding.Fields.empty()) {
       continue;
     }
-    auto Fields = declFields(Decl);
     for (const FieldNameBinding &FieldBinding : Binding.Fields) {
-      ast::FieldDecl *Target = nullptr;
-      for (ast::FieldDecl *Field : Fields) {
-        if (static_cast<int64_t>(Field->R.Start) == FieldBinding.Offset) {
-          Target = Field;
-          break;
-        }
+      // 程序内旧构造只填 Offset/Name 时，按单层路径处理保持兼容。
+      std::vector<FieldNameBinding::PathSegment> Segments = FieldBinding.Path;
+      if (Segments.empty()) {
+        Segments.push_back(FieldNameBinding::PathSegment{
+            FieldBinding.Offset, std::nullopt});
       }
+      const std::string PathText = fieldBindingPathText(FieldBinding);
+      std::string ResolveError;
+      ast::FieldDecl *Target =
+          resolveFieldPath(Decl, Segments, PathText, ResolveError);
       if (Target == nullptr) {
-        Report.add("error", Binding.Anchor,
-                   "no field starts at byte offset " +
-                       std::to_string(FieldBinding.Offset) + " in '" +
-                       Binding.Name + "' (available: " +
-                       describeOffsets(Fields) + ")");
-        continue;
-      }
-      if (Target->isPadding) {
-        Report.add("warning", Binding.Anchor,
-                   "byte offset " + std::to_string(FieldBinding.Offset) +
-                       " is a padding field; name ignored");
+        Report.add("error", Binding.Anchor, ResolveError);
         continue;
       }
       if (!isValidCIdentifier(FieldBinding.Name, Message)) {
@@ -630,9 +920,9 @@ ApplyReport applyTypeNames(const NameBindings &Bindings, llvm::Module &M,
           Target->Name.empty() ? std::string("<unnamed>") : Target->Name;
       Target->Name = FieldBinding.Name;
       Target->ExplicitName = true;
-      Report.applied("field",
-                     Binding.Name + "@" +
-                         std::to_string(FieldBinding.Offset),
+      // padding 字段被显式命名后就是普通字段，不再按填充输出。
+      Target->isPadding = false;
+      Report.applied("field", Binding.Name + "@" + PathText,
                      OldFieldName + " -> " + FieldBinding.Name);
     }
   }

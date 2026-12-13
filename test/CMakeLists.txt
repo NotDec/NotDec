@@ -177,3 +177,16 @@ add_type_recovery_suite(
 	notdec.type_recovery.realworld.tr_level_2
 	type-recovery/realworld/manifest.json
 )
+
+# NameBindings 字段路径命名（点分嵌套 / union 分支 / padding 重命名）小单测。
+add_executable(
+	NameBindingsTest
+	NameBindingsTest.cpp
+)
+target_link_libraries(
+	NameBindingsTest
+	GTest::gtest_main
+	notdec-core
+)
+include(GoogleTest)
+gtest_discover_tests(NameBindingsTest TEST_PREFIX "notdec.naming.")
