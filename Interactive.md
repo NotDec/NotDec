@@ -3,13 +3,17 @@
 ## TODO
 1. 对库函数的复杂结构体类型，类型推理核心算法和框架的支持
 2. 和llvm2c的对接和交互，支持设置结构体名字，成员名字，值/变量的名字。
-   - 已支持：`names.json` 以稳定值选择器为 anchor，设置 struct/union 名、按字节
-     offset 设置成员名、按值选择器设置变量/函数名；`--emit-type-catalog` 导出
-     decl 目录；产物侧的 `names-applied.json`、`--llvm2c-diag` 诊断和
-     `--llvm2c-strict` 回归开关。
-   - 待补：同一布局的多个低级 decl（catalog 里 `layout_group` 标出的重复）需要
-     在类型 lowering 去重，命名层只标注不合并；成员名目前只能按字节 offset 指定。
-   - 规划与实现记录见 `logs/20261120-01-llvm2c-codegen-bridge-plan.md`。
+   - 已支持：`names.json` 以稳定值选择器为 anchor，设置 struct/union 名、按顶层字节
+     offset 或点分嵌套路径（如 `"64.4"`、union 唯一分支自动匹配及 `"64[0].4"` 显式
+     分支索引）设置成员名、精确匹配 `padding` 字段起点直接重命名、按值选择器设置
+     变量/函数名；`--emit-type-catalog` 导出 decl 目录；产物侧的 `names-applied.json`、
+     `--llvm2c-diag` 诊断、`--llvm2c-strict` 回归开关，以及 `--filter-unused-definitions`
+     输出裁剪与 `TypeBuilder` 合成 decl 缓存 / 按需单极性物化 / 模块级共享。
+   - 待补：同一布局的多个低级 decl（catalog 里 `layout_group` 标出的重复）在类型
+     lowering 侧的安全同构去重（命名层只标注不合并）；宽 padding 区间内的部分切分命名。
+   - 规划与实现记录见 `logs/20261120-01-llvm2c-codegen-bridge-plan.md`、
+     `logs/20261212-01-typerec-bench-and-decl-inflation-plan.md` 与
+     `logs/20261213-01-interactive-tr-tooling-and-fixes-plan.md`。
 3. 支持函数打标签，核心算法层根据标签分在不同模块，模块间隔离，降低复杂度。
 4. 支持用户从一小部分函数开始，后面不断把新的函数加入进来。
 
@@ -55,3 +59,20 @@
 由于所有信息都写到一个 JSON 里面可能会太乱了，最好能同时支持其他的文件格式，在 JSON 中通过路径引用即可。这样用户可以单独建一个文件夹，里面放多个 JSON 文件，或者也支持一些 YAML、TOML 文件。
 
 第一版可以先把 JSON 这条路走通：一个入口 JSON 负责引用其他文件，具体内容按主题拆成多个文件。与类型推理语义相关的命令行参数，逐步收敛到这份 JSON 配置里；输入输出路径、日志等执行参数仍可以留在命令行。YAML/TOML 可以作为后续的书写格式，不改变内部的语义模型。
+
+## 4. 面向 Agent 的交互式迭代闭环与基准落地
+
+目前交互式工作流已与 `/sn640/NotDec-bin2llvm-Bench`、`/sn640/NotDec-typerec-bench` 及 `dsh` headless Agent 接通，形成可复现、可度量的“分析 → 标注 → 重跑反馈 → 收敛”闭环：
+
+1. **基准输入衔接**：
+   - `/sn640/NotDec-bin2llvm-Bench` 产出经 LLVM 22 verify 且 `reads == 0` 的 lifted IR；
+   - `/sn640/NotDec-typerec-bench` 冻结导入这些 IR 到 `inputs/`，在 `interactive/<suite>/<case>/` 长期维护 `semantic.json` / `merge-list.json` / `names.json`，以双值 `PROGRESS.md`（`自动基线 / 交互式覆盖后`）追踪 `catalog_decls`、`layout_groups`、`c_decls`、`PNDiffWarn`、`Named` 与 `clang -fsyntax-only` 收敛情况。
+2. **Agent 操作规范（SKILL）**：
+   - 面向 `dsh` 等 headless Agent 与人工的标准化操作手册位于 `docs/skills/notdec-interactive-tr/SKILL.md`，定义工具路径、JSON Schema、5 步迭代 SOP、红线纪律（严禁接触 `debug-info/` 或源码真值）与常见翻车速查。
+3. **加速 Agent 迭代的配套工具**（位于 `/sn640/NotDec-typerec-bench/scripts/`）：
+   - `tr_evidence.py`：从 `auto/` 基线产物预生成紧凑 `evidence.md`，包含基线指标、锚定 decl 表及每个 anchor 的 IR 角色自动分类（`arg`/`ret`/`base`/`load-base`/`malloc-base` vs 应排除的 `offset-add`/`ram-ptr`/`stack-slot`）、auto merge groups 摘要、跨函数未合并调用候选，以及（提供 stripped binary 时）IR 常量 RAM 地址对应的 `.rodata` 字符串反查表；
+   - `verify_tr_config.py`：一键前置校验 `semantic.json`/`merge-list.json`/`names.json`，按 `list` 模式重跑 `notdec` 与 LLVM 22 `clang`，输出相对基线的紧凑 delta（`catalog`/`layout_groups`/`c_decls`/`pndiff`/`names`/`clang_errors`/`lossy_lowering`）与函数签名变化列表。
+
+## 5. 后续演进方向（暂缓，待专题设计）
+
+- **`SimpleType` 节点定型（pin）与双向冲突检测**：当前每个 `SimpleType` 变量在不同极性下对应独立的上界与下界，而 C 语言中每个值具有单一具体类型。后续可探索作为交互式显式语义约束，将用户/Agent 确认的节点退化（pin）为固定类型 `T`（`T <: α <: T`），沿上下界双向传播并即时报告冲突 witness（需妥善处理宽/窄视图、`void*` 与合法 `union` 的边界，暂不在自动模式落地）。

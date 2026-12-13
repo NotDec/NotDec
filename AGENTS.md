@@ -14,9 +14,20 @@
 `git status --short` 和相关子模块的 `git -C <path> status --short`，不要回滚
 `external/` 下已有本地开发态改动。
 
+## 协作工作流与 Worktree 池
+
+- 角色与派发规范见 `workflow/`：`workflow/Dispatcher.md`、`workflow/Reviewer.md`、`workflow/AGY-AGENT.md`、`workflow/DSH-AGENT.md`。
+- **分工与审批边界**：
+  - 任何非 `logs/` 的文档（如 `AGENTS.md`、`Arch.md`、`Interactive.md`、`workflow/*.md`、`docs/**/*.md`）**绝不交给 `dsh`**，由主 Agent / Reviewer 亲自维护；
+  - 简单 Bug 修复与工具脚本可由 Reviewer 委派 `dsh` 实现、二次审计后持 `worktrees/MERGE-LOCK` 线性快进（`rebase v2` + `merge --ff-only`）合流；
+  - 涉及**任何算法变动**或**分析步骤增减**的改动，必须与用户讨论确认后再实施/合流（待审批项登记至 `worktrees/messages.md`）。
+- **Worktree 池**：并行开发统一通过 `scripts/get-worktree.sh allocate|free|status` 管理 `worktrees/NotDec<N>`（`worktrees/` 已在 `.gitignore` 中忽略），自动软链 `llvm-22.1.0.obj` 并本地挂载 submodule worktree，避免在主 worktree 直接并行改代码。
+
 ## 项目导航
 
-阅读Arch.md简单了解代码架构。
+阅读 `Arch.md` 简单了解代码架构。相关基准工作区：
+- `/sn640/NotDec-bin2llvm-Bench`：native lifting 基准与已验证 0-read IR 产出来源；
+- `/sn640/NotDec-typerec-bench`：基于 0-read IR 的类型恢复基准（双值 `PROGRESS.md`、交互配置与 `scripts/{tr_evidence.py,verify_tr_config.py}`）。
 
 ## 构建与验证
 
@@ -46,4 +57,5 @@ cmake --build build --target all
   `docs/evm/feature-development-guideline.md`；跑批路径、历史 screen 约定和抽样口径见
   `docs/evm/apehex-batch-loop.md`。该文档不能据此断言 screen 循环正在运行。恢复 Solidity
   语义时对照 `/sn640/solidity` 的 codegen，不能只从样例猜。
-- native bin2llvm：先读 `external/NotDec-bin2llvm/AGENTS.md` 及其 `DEBUG.md`。
+- 交互式类型恢复设计与路线：先读 `Interactive.md`；执行或改进面向 Agent（`dsh` 等）的交互式合并/命名工作流，先读 `docs/skills/notdec-interactive-tr/SKILL.md`。
+- native bin2llvm：先读 `external/NotDec-bin2llvm/AGENTS.md` 及其 `DEBUG.md`（对应基准在 `/sn640/NotDec-bin2llvm-Bench`）。
