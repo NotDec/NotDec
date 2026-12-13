@@ -52,3 +52,7 @@ binarysub-private/
 llvm-22.1.0.nothreads.obj
 llvm-build-nothreads/
 Prompt.md
+worktrees/
+LOCK
+MERGE-LOCK
+*.lock
